@@ -230,7 +230,9 @@ public sealed class ScanProcessor(
             note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
             if (verifyNote.Length > 0) note += " " + verifyNote;
             summaryItems = await BuildSummaryItemsAsync(scan, plan, review, outcomes, ct);
+            var reviewedAny = files.Any(f => !skippedNow.Contains(f.Path));
             summary = PrSummary.Render(summaryItems) is { Length: > 0 } text ? text
+                : reviewedAny ? "The review gave no summary of this change."
                 : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";
         }
         else

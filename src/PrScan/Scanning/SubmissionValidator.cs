@@ -20,6 +20,8 @@ public static partial class SubmissionValidator
     [GeneratedRegex(@"\b(?:ai|llm|chatgpt|gpt|copilot)[- ]?(?:generated|written|authored)|(?:generated|written|authored) (?:by|with) (?:an? )?(?:ai|llm|chatgpt|gpt|copilot)", RegexOptions.IgnoreCase)]
     private static partial Regex AuthorGuess();
 
+    public static bool GuessesAuthor(string? text) => text is not null && AuthorGuess().IsMatch(text);
+
     // known: earlier findings listed in this part (id to file). partFiles: a risky area outside them is dropped; a change that names
     // another file is attributed to the first one.
     public static (Submission? Ok, List<string> Errors) Validate(JsonElement input, IReadOnlyDictionary<long, string> known, IReadOnlyList<string>? partFiles = null)
@@ -42,7 +44,7 @@ public static partial class SubmissionValidator
                 var at = $"findings[{i++}]";
                 var before = errors.Count;
                 if (f.ValueKind != JsonValueKind.Object) { errors.Add($"{at} must be an object"); continue; }
-                CheckKeys(f, ["severity", "category", "file", "line", "title", "explanation", "suggestion", "known_id", "duplicate_of"], at, errors);
+                CheckKeys(f, ["severity", "category", "file", "line", "title", "explanation", "suggestion", "known_id", "duplicate_of_file", "duplicate_of_line"], at, errors);
                 var sev = Enum(f, "severity", Severities.All, at, errors);
                 var cat = Enum(f, "category", Severities.Categories, at, errors);
                 var file = Text(f, "file", 1024, at, errors, required: true);
@@ -63,7 +65,7 @@ public static partial class SubmissionValidator
                 int line = 0;
                 if (!f.TryGetProperty("line", out var l) || l.ValueKind != JsonValueKind.Number || !l.TryGetInt32(out line) || line < 1)
                     errors.Add($"{at}.line must be a positive integer");
-                if (cat == "quality" && AuthorGuess().IsMatch(string.Join('\n', title, body, sug)))
+                if (cat == "quality" && GuessesAuthor(string.Join('\n', title, body, sug)))
                     errors.Add($"{at} speculates about who or what wrote the code; describe the code only");
                 if (errors.Count == before)
                 {
@@ -93,7 +95,8 @@ public static partial class SubmissionValidator
             CheckKeys(e, ["file", textKey], at, errors);
             var file = Text(e, "file", 1024, at, errors, required: true)?.Trim().TrimStart('/');
             var text = Text(e, textKey, MaxSummaryText, at, errors, required: true)?.Trim();
-            if (file is null || text is null || result.Count >= max) continue;
+            // The summary goes into a comment: the same rule as for findings, but losing one line costs nothing, so it is dropped.
+            if (file is null || text is null || result.Count >= max || GuessesAuthor(text)) continue;
             if (partFiles is not null && !partFiles.Contains(file, StringComparer.Ordinal))
             {
                 if (dropUnknownFile || partFiles.Count == 0) continue;
@@ -104,19 +107,20 @@ public static partial class SubmissionValidator
         return result;
     }
 
-    /// <summary>A missing duplicate_of counts as null. Whether the named place exists is checked later, against the commit.</summary>
+    /// <summary>Missing duplicate_of_file and duplicate_of_line count as null. Whether the named place exists is checked later, against the commit.</summary>
     private static CodeRef? DuplicateOf(JsonElement f, string at, List<string> errors)
     {
-        if (!f.TryGetProperty("duplicate_of", out var d) || d.ValueKind == JsonValueKind.Null) return null;
-        if (d.ValueKind != JsonValueKind.Object) { errors.Add($"{at}.duplicate_of must be an object or null"); return null; }
-        CheckKeys(d, ["file", "line"], at + ".duplicate_of", errors);
-        var file = Text(d, "file", 1024, at + ".duplicate_of", errors, required: true);
-        if (!d.TryGetProperty("line", out var l) || l.ValueKind != JsonValueKind.Number || !l.TryGetInt32(out var line) || line < 1)
+        var hasFile = f.TryGetProperty("duplicate_of_file", out var file) && file.ValueKind != JsonValueKind.Null;
+        var hasLine = f.TryGetProperty("duplicate_of_line", out var line) && line.ValueKind != JsonValueKind.Null;
+        if (!hasFile && !hasLine) return null;
+        if (!hasFile || !hasLine) { errors.Add($"{at}: duplicate_of_file and duplicate_of_line go together; give both or neither"); return null; }
+        var path = Text(f, "duplicate_of_file", 1024, at, errors, required: true);
+        if (line.ValueKind != JsonValueKind.Number || !line.TryGetInt32(out var n) || n < 1)
         {
-            errors.Add($"{at}.duplicate_of.line must be a positive integer");
+            errors.Add($"{at}.duplicate_of_line must be a positive integer");
             return null;
         }
-        return file is null ? null : new CodeRef(file.TrimStart('/'), line);
+        return path is null ? null : new CodeRef(path.TrimStart('/'), n);
     }
 
     internal static void CheckKeys(JsonElement o, string[] allowed, string at, List<string> errors)

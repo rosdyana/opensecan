@@ -84,6 +84,29 @@ public class AiQualityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Half_a_duplicate_reference_is_returned_to_the_model_as_an_error()
+    {
+        H.Llm.Script = (_, n) => n == 0
+            ? LlmReply.Raw(new { choices = new[] { new { finish_reason = "tool_calls", message = new { role = "assistant", content = (string?)null, tool_calls = new[] { new { id = "c1", type = "function", function = new { name = "submit_review",
+                arguments = """{"what_changed":[],"risky_areas":[],"findings":[{"severity":"low","category":"quality","file":"src/app.cs","line":8,"title":"Copy","explanation":"e","suggestion":null,"known_id":null,"duplicate_of_file":"src/util.cs","duplicate_of_line":null}]}""" } } } } } }, usage = new { prompt_tokens = 10, completion_tokens = 5 } })
+            : LlmReply.Submit("s", []);
+        var scan = await H.ScanAsync();
+        Assert.Equal("succeeded", scan.Status);
+        Assert.Contains("give both or neither", H.Llm.Decoded(1));
+    }
+
+    [Fact]
+    public void Nullable_fields_of_the_strict_schema_are_scalars_only()
+    {
+        // Nested nullable objects are not used anywhere else in the schemas, so the fields are flat like suggestion and known_id.
+        var schema = System.Text.Json.JsonDocument.Parse(PrScan.Scanning.ReviewTools.Definitions.Single(t => t.Name == "submit_review").InputSchemaJson);
+        var props = schema.RootElement.GetProperty("properties").GetProperty("findings").GetProperty("items").GetProperty("properties");
+        Assert.Equal("string", props.GetProperty("duplicate_of_file").GetProperty("type")[0].GetString());
+        Assert.Equal("integer", props.GetProperty("duplicate_of_line").GetProperty("type")[0].GetString());
+        Assert.False(props.TryGetProperty("duplicate_of", out _));
+    }
+
+    [Fact]
     public async Task The_prompt_asks_for_quality_with_its_limits_and_never_uses_the_forbidden_word()
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("s", []);

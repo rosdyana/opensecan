@@ -83,6 +83,18 @@ public class PrSummaryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Guesses_about_who_wrote_the_code_never_reach_the_summary_and_an_empty_summary_is_not_called_a_skip()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit([("src/app.cs", "This looks AI-generated."), ("src/app.cs", "Runs a query.")], [("src/app.cs", "Probably written by an LLM.")], []);
+        var scan = await H.ScanAsync();
+        Assert.Equal("What changed:\n- src/app.cs: Runs a query.\n\nRisky areas: none noted", scan.Summary);
+
+        H.Llm.Script = (_, _) => LlmReply.Submit([], [], []);
+        var rescan = await H.ScanAsync(rescan: true);
+        Assert.Equal("The review gave no summary of this change.", rescan.Summary); // files were reviewed, so "skipped" would be false
+    }
+
+    [Fact]
     public async Task An_incremental_scan_still_describes_the_whole_pull_request()
     {
         H.Llm.Script = (_, _) => LlmReply.Submit(

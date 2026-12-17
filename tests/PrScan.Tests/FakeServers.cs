@@ -276,7 +276,7 @@ public sealed record LlmReply(int Status, string Body, int DelayMs = 0)
         ToolCalls(("submit_verification", new { results = answers.Select(a => new { id = a.Id, verdict = a.Verdict, reason = a.Reason, evidence_file = a.File, evidence_line = a.Line }).ToArray() }));
 
     public static object Finding(string severity, string file, int line, string title, string category = "bug", string explanation = "Explained.", string? suggestion = "Fix it.", long? knownId = null, (string File, int Line)? duplicateOf = null) =>
-        new { severity, category, file, line, title, explanation, suggestion, known_id = knownId, duplicate_of = duplicateOf is { } d ? new { file = d.File, line = d.Line } : null };
+        new { severity, category, file, line, title, explanation, suggestion, known_id = knownId, duplicate_of_file = duplicateOf?.File, duplicate_of_line = duplicateOf?.Line };
 }
 
 /// <summary>OpenAI-compatible chat/completions server. The script decides each reply from the request.</summary>
