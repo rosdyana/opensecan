@@ -60,6 +60,13 @@ internal sealed class Collector(IReadOnlySet<int> added, QualityLimits limits)
     public IReadOnlySet<int> Added => added;
     public List<QualityResult> Results => _results;
 
+    /// <summary>Internal guard: a message is never longer than 400 characters and never has a line break.</summary>
+    internal static string Clip(string s)
+    {
+        s = s.Replace('\n', ' ').Replace('\r', ' ');
+        return s.Length <= 400 ? s : s[..400];
+    }
+
     public bool IsAdded(int line) => added.Contains(line);
 
     /// <summary>Report on <paramref name="line"/> if it was added.</summary>
@@ -90,7 +97,21 @@ internal sealed class Collector(IReadOnlySet<int> added, QualityLimits limits)
         _perRule.TryGetValue(rule.Id, out var n);
         if (n >= limits.MaxResultsPerRule) return;
         _perRule[rule.Id] = n + 1;
-        _results.Add(new QualityResult(rule.Id, rule.Title, rule.Severity, rule.Kind, line, message, fix ?? rule.Fix));
+        _results.Add(new QualityResult(rule.Id, rule.Title, rule.Severity, rule.Kind, line, Clip(message), Clip(fix ?? rule.Fix)));
+    }
+}
+
+internal static class Cleanup
+{
+    private static readonly string[] Prefixes =
+        ["close", "abort", "dispose", "destroy", "kill", "unlink", "rm", "cancel", "remove", "disconnect", "terminate", "play"];
+
+    /// <summary>True for call names that release or stop something; failures there are usually ignored on purpose.</summary>
+    public static bool IsCleanupName(ReadOnlySpan<char> name)
+    {
+        foreach (var p in Prefixes)
+            if (name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 }
 

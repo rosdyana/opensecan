@@ -45,7 +45,8 @@ internal static partial class CommentRules
         new(@"\b(?:omitted|skipped|removed) for (?:brevity|simplicity)\b", OI),
         new(@"\b(?:implementation|logic|code) (?:goes|would go|omitted|left) here\b", OI),
         new(@"\badd your (?:code|logic|implementation)\b.{0,20}\bhere\b", OI),
-        new(@"\bplaceholder (?:for|implementation|code|logic)\b", OI),
+        new(@"\bplaceholder (?:implementation|code|logic)\b", OI),
+        new(@"\bplaceholder for (?:the )?(?:real|actual|final|proper)\b", OI),
         new(@"\bthis is a (?:simplified|placeholder|dummy|mock) (?:version|implementation|example)\b", OI),
     ];
 
@@ -183,6 +184,7 @@ internal static partial class CommentRules
             if (!cm.Standalone || cm.Doc || cm.Text.Length is 0 or > 120) continue;
             if (commentLines.Contains(cm.Line - 1) || commentLines.Contains(cm.Line + 1)) continue;
             var next = cm.Line + 1;
+            if (IsSeparator(cm.Text) || (cm.Line + 1 <= lines.Count && lines.Line(cm.Line + 1).IsWhiteSpace())) continue;
             while (next <= lines.Count && lines.Line(next).IsWhiteSpace()) next++;
             if (next > lines.Count || next > cm.Line + 2 || commentLines.Contains(next)) continue;
             if (!RepeatsCode(cm.Text, lines.Line(next))) continue;
@@ -191,6 +193,18 @@ internal static partial class CommentRules
         }
         if (count >= 2 && firstAdded > 0)
             c.Report(rules.Repeat, firstAdded, $"{count} comments in this file only restate the code below them.");
+    }
+
+    /// <summary>Section separators and banners such as "# ------- assets".</summary>
+    private static bool IsSeparator(string text)
+    {
+        var run = 0;
+        foreach (var ch in text)
+        {
+            if (ch is '-' or '=' or '#' or '*' or '~' or '_' or '+') { if (++run >= 3) return true; }
+            else run = 0;
+        }
+        return false;
     }
 
     private static bool RepeatsCode(string comment, ReadOnlySpan<char> codeLine)

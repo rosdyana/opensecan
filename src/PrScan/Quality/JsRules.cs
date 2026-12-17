@@ -346,7 +346,7 @@ internal sealed partial class JsRules
             }
             else if (IsKind(j, TokKind.Ident) && IsArrow(j + 1)) j += 2;
             else return;
-            if (IsEmptyBlock(j) && _match[j] + 1 == close)
+            if (IsEmptyBlock(j) && _match[j] + 1 == close && !PromiseIsCleanup(k))
                 _c.Report(JsSwallowed, LineOfTok(k), "This empty .catch handler hides failures.");
             return;
         }
@@ -357,8 +357,34 @@ internal sealed partial class JsRules
             if (_match[b] < 0) return;
             b = _match[b] + 1;
         }
-        if (IsEmptyBlock(b))
+        if (IsEmptyBlock(b) && !TryBodyIsCleanup(k - 1))
             _c.ReportRange(JsSwallowed, LineOfTok(k), _s[_match[b]].Line, "This empty catch block swallows the error.");
+    }
+
+    /// <summary>For "x.close().catch(...)": the call before .catch is a cleanup call.</summary>
+    private bool PromiseIsCleanup(int catchTok)
+    {
+        var p = catchTok - 2; // token before the dot
+        if (!IsP(p, ')') || _match[p] < 1) return false;
+        var name = _match[p] - 1;
+        return IsKind(name, TokKind.Ident) && Cleanup.IsCleanupName(Txt(name));
+    }
+
+    /// <summary>True when the block ending at <paramref name="closeBrace"/> only makes cleanup calls.</summary>
+    private bool TryBodyIsCleanup(int closeBrace)
+    {
+        if (!IsP(closeBrace, '}') || _match[closeBrace] < 0) return false;
+        var open = _match[closeBrace];
+        if (!IsId(open - 1, "try") || closeBrace - open > 400) return false;
+        var calls = 0;
+        for (var q = open + 1; q < closeBrace; q++)
+        {
+            if (_s[q].Kind != TokKind.Ident || !IsP(q + 1, '(')) continue;
+            if (Controls.Contains(Txt(q).ToString())) continue;
+            calls++;
+            if (!Cleanup.IsCleanupName(Txt(q))) return false;
+        }
+        return calls > 0;
     }
 
     private void CheckExit(int k)
@@ -596,7 +622,7 @@ internal sealed partial class JsRules
     private void CheckImports()
     {
         List<(int First, int Last)> ranges = [];
-        List<(string Name, int Line)> binds = [];
+        List<(string Name, int Line, int StmtLine)> binds = [];
         var n = _s.Length;
         for (var k = 0; k < n; k++)
         {
@@ -639,7 +665,7 @@ internal sealed partial class JsRules
             if (IsId(j, "from") && IsKind(j + 1, TokKind.String))
             {
                 ranges.Add((k, j + 1));
-                binds.AddRange(local.Select(x => (x.Item1, x.Item2)));
+                binds.AddRange(local.Select(x => (x.Item1, x.Item2, LineOfTok(k))));
             }
         }
         if (binds.Count == 0) return;
@@ -654,13 +680,40 @@ internal sealed partial class JsRules
             used.Add(Txt(k).ToString());
         }
         HashSet<string>? commentWords = null;
-        foreach (var (name, line) in binds)
+        var suppressed = UnusedVarsSuppressions();
+        foreach (var (name, line, stmtLine) in binds)
         {
+            if (suppressed.All || suppressed.Lines.Contains(line) || suppressed.Lines.Contains(stmtLine)) continue;
             if (name == "React" || used.Contains(name)) continue;
             commentWords ??= CommentWords();
             if (commentWords.Contains(name)) continue;
             _c.Report(JsUnusedImport, line, $"'{Safe.Name(name)}' is imported but never used.");
         }
+    }
+
+    [GeneratedRegex(@"eslint-disable(?<kind>-next-line|-line)?\b(?<rest>.*)", O)]
+    private static partial Regex EslintAnyRx();
+
+    /// <summary>Lines (or the whole file) where an eslint-disable covers no-unused-vars, or every rule.</summary>
+    private (bool All, HashSet<int> Lines) UnusedVarsSuppressions()
+    {
+        HashSet<int> lines = [];
+        var all = false;
+        foreach (var cl in _commentLines)
+        {
+            var m = EslintAnyRx().Match(cl.Text);
+            if (!m.Success) continue;
+            var rest = m.Groups["rest"].Value;
+            var dd = rest.IndexOf("--", StringComparison.Ordinal);
+            if (dd >= 0) rest = rest[..dd];
+            var covers = rest.Trim().Length == 0 || rest.Contains("no-unused-vars", StringComparison.Ordinal);
+            if (!covers) continue;
+            var kind = m.Groups["kind"].Value;
+            if (kind == "-next-line") lines.Add(cl.Line + 1);
+            else if (kind == "-line") lines.Add(cl.Line);
+            else all = true;
+        }
+        return (all, lines);
     }
 
     private HashSet<string> CommentWords() => CommentRules.Words(_commentLines);

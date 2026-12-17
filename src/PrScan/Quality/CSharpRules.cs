@@ -435,7 +435,25 @@ internal sealed partial class CSharpRules
             if (n is not ("Exception" or "SystemException")) return;
         }
         if (HasCommentWithin(cc.Block)) return;
+        if (cc.Parent is TryStatementSyntax ts && TryIsCleanup(ts.Block)) return;
         _c.ReportRange(CsSwallowed, LineOf(cc), EndLineOf(cc), "This empty catch block swallows the exception.");
+    }
+
+    /// <summary>The try block only calls cleanup methods (Close, Dispose, Delete ...), where ignoring failure is usual.</summary>
+    private static bool TryIsCleanup(BlockSyntax block)
+    {
+        var calls = 0;
+        foreach (var inv in block.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            var name = inv.Expression switch
+            {
+                MemberAccessExpressionSyntax m => NameOf(m.Name),
+                var e => NameOf(e),
+            };
+            calls++;
+            if (!Cleanup.IsCleanupName(name) && !name.StartsWith("Delete", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return calls > 0;
     }
 
     private void CheckThrowEx(ThrowStatementSyntax th)

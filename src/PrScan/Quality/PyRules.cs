@@ -214,6 +214,7 @@ internal sealed partial class PyRules
         var bare = IsOp(f + 1, ":");
         var broad = bare || ((IsName(f + 1, "Exception") || IsName(f + 1, "BaseException")) && (IsOp(f + 2, ":") || IsName(f + 2, "as")));
         if (!broad) return;
+        if (TryBodyIsCleanup(li)) return;
         var st = SingleStatement(li);
         var swallowed = false;
         if (st is { } s && ((s.First == s.Last && IsName(s.First, "pass")) || (s.Last - s.First == 2 && IsOp(s.First, ".") && IsOp(s.First + 1, ".") && IsOp(s.First + 2, "."))))
@@ -222,6 +223,24 @@ internal sealed partial class PyRules
             _c.Report(PyBareExcept, _l[li].Line, swallowed ? "A bare except that does nothing hides every error." : "A bare except also catches KeyboardInterrupt and SystemExit.");
         else if (swallowed)
             _c.ReportRange(PySwallowed, _l[li].Line, st!.Value.LastLine, "This except block swallows the error.");
+    }
+
+    /// <summary>True when the try block above this except only calls cleanup functions (close, kill, unlink ...).</summary>
+    private bool TryBodyIsCleanup(int li)
+    {
+        var j = li - 1;
+        while (j >= 0 && _l[j].Indent > _l[li].Indent) j--;
+        if (j < 0 || !IsName(_l[j].First, "try") || _l[j].Indent != _l[li].Indent) return false;
+        var calls = 0;
+        var from = HeaderColon(j) is var c && c >= 0 ? c + 1 : _l[j].First;
+        for (var k = from; k < _l[li].First; k++)
+        {
+            if (_s[k].Kind != TokKind.Ident || !IsOp(k + 1, "(")) continue;
+            if (IsKeyword(Txt(k))) continue;
+            calls++;
+            if (!Cleanup.IsCleanupName(Txt(k))) return false;
+        }
+        return calls > 0;
     }
 
     private void CheckUnreachable(int li)
@@ -359,9 +378,12 @@ internal sealed partial class PyRules
         var from = _l[li].First;
         var last = _l[_blockEnd[li] - 1].Last;
         List<int> cands = [];
+        var classUntil = -1;
         for (var j = li + 1; j < _blockEnd[li]; j++)
         {
             var f = _l[j].First;
+            if (IsName(f, "class")) classUntil = Math.Max(classUntil, _blockEnd[j]);
+            if (j < classUntil) continue; // names assigned in a nested class body are class attributes
             if (_s[f].Kind == TokKind.Ident && IsOp(f + 1, "=") && !IsKeyword(Txt(f)) && !Txt(f).StartsWith("_", StringComparison.Ordinal)) cands.Add(f);
         }
         if (cands.Count == 0) return;
@@ -418,6 +440,19 @@ internal sealed partial class PyRules
 
     // ---------- imports
 
+    [GeneratedRegex(@"noqa(?<rest>.*)", O | RegexOptions.IgnoreCase)]
+    private static partial Regex NoqaAnyRx();
+
+    /// <summary>Bare noqa, or noqa with F401 among the codes.</summary>
+    private static bool IsNoqaForUnused(string comment)
+    {
+        var m = NoqaAnyRx().Match(comment);
+        if (!m.Success) return false;
+        var rest = m.Groups["rest"].Value.TrimStart();
+        if (!rest.StartsWith(':')) return true;
+        return rest.Contains("F401", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void CheckImports()
     {
         List<(string Name, int Line, int LineIdx)> binds = [];
@@ -438,8 +473,7 @@ internal sealed partial class PyRules
                 while (k <= _l[li].Last && !IsName(k, "import")) k++;
                 k++;
             }
-            var lineText = _lines.Line(_l[li].Line);
-            if (lineText.Contains("noqa", StringComparison.OrdinalIgnoreCase)) continue;
+            if (AnyCommentBetween(_l[li].Line, _l[li].EndLine, IsNoqaForUnused)) continue;
             while (k <= _l[li].Last)
             {
                 if (IsOp(k, "(") || IsOp(k, ")") || IsOp(k, ",")) { k++; continue; }
