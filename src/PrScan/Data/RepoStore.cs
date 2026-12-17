@@ -2,10 +2,10 @@ namespace PrScan.Data;
 
 public sealed class RepoStore(Db db)
 {
-    private const string Cols = "id, project, name, enabled, provider, gate, scan_drafts, builtin_only, disabled_scanners";
+    private const string Cols = "id, project, name, enabled, provider, gate, scan_drafts, builtin_only, disabled_scanners, trial";
 
     private static RepoRow Map(Microsoft.Data.Sqlite.SqliteDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt32(3) == 1, r.Str(4), r.GetString(5), r.GetInt32(6) == 1, r.GetInt32(7) == 1, r.GetString(8));
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt32(3) == 1, r.Str(4), r.GetString(5), r.GetInt32(6) == 1, r.GetInt32(7) == 1, r.GetString(8), r.GetInt32(9) == 1);
 
     public async Task<RepoRow?> GetAsync(string id, CancellationToken ct = default)
     {
@@ -45,6 +45,13 @@ public sealed class RepoStore(Db db)
         await using var c = await db.OpenAsync(ct);
         await Sql.ExecAsync(c, "UPDATE repos SET enabled=$e, provider=$pr, gate=$g, scan_drafts=$d WHERE id=$id",
             [("$e", enabled ? 1 : 0), ("$pr", provider), ("$g", gate), ("$d", scanDrafts ? 1 : 0), ("$id", id)], ct: ct);
+    }
+
+    /// <summary>Trial mode: everything runs and comments, but the status posted to the PR never fails.</summary>
+    public async Task SetTrialAsync(string id, bool trial, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        await Sql.ExecAsync(c, "UPDATE repos SET trial=$t WHERE id=$id", [("$t", trial ? 1 : 0), ("$id", id)], ct: ct);
     }
 
     /// <summary>The built-in scanner settings of a repo: "built-in only" mode and the ids of scanners that are switched off.</summary>

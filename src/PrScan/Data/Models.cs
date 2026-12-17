@@ -16,7 +16,7 @@ public static class FindingState
     public const string Open = "open", Fixed = "fixed", Rejected = "rejected";
 }
 
-public sealed record RepoRow(string Id, string Project, string Name, bool Enabled, string? Provider, string Gate, bool ScanDrafts, bool BuiltInOnly = false, string DisabledScanners = "")
+public sealed record RepoRow(string Id, string Project, string Name, bool Enabled, string? Provider, string Gate, bool ScanDrafts, bool BuiltInOnly = false, string DisabledScanners = "", bool Trial = false)
 {
     /// <summary>Ids of built-in scanners that are switched off for this repository (comma separated in the database).</summary>
     public IReadOnlySet<string> DisabledScannerSet => DisabledScanners.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
@@ -26,7 +26,7 @@ public sealed record ScanRow(
     long Id, string RepoId, int PrId, string SourceCommit, string TargetRef, string Title, string Status, int Attempt, string Trigger,
     string? Provider, string? Model, DateTime QueuedAt, DateTime? StartedAt, DateTime? FinishedAt, string? Summary,
     string? Error, string? GateResult, long InputTokens, long OutputTokens, int ToolCalls, bool Published,
-    long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote, string? Checks = null);
+    long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote, string? Checks = null, bool Trial = false);
 
 public sealed record FindingRow(
     long Id, string RepoId, int PrId, string Fingerprint, string Severity, string Category, string File, int Line,

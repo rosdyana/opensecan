@@ -83,7 +83,7 @@ else
             }
           </td>
           <td class="wrap">@s.Title</td>
-          <td><span class="status s-@s.Status">@s.Status</span></td>
+          <td><span class="status s-@s.Status">@s.Status@(s.Trial && s.Status == "failed" ? " (trial)" : "")</span></td>
           <td>
             @if (row.Open.Count == 0) { <span>0</span> }
             else

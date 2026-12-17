@@ -96,7 +96,8 @@ public sealed class ScanProcessor(
         var aiOn = !repo.BuiltInOnly;
         var what = scannerRunner.WhatRan(repo);
         await scans.SetChecksAsync(scan.Id, what, ct);
-        scan = scan with { Checks = what };
+        await scans.SetTrialAsync(scan.Id, repo.Trial, ct);
+        scan = scan with { Checks = what, Trial = repo.Trial };
         ILlmProvider? provider = null;
         if (aiOn)
         {

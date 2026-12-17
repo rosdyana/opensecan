@@ -38,6 +38,9 @@
   <label class="check">
     <input type="checkbox" asp-for="Settings.ScanDrafts"> Also scan draft pull requests
   </label>
+  <label class="check">
+    <input type="checkbox" asp-for="Settings.Trial"> Trial mode: scan and comment as usual, but never fail the PR status (it is posted as succeeded and says what would have happened)
+  </label>
   <p>
     <button type="submit">Save</button>
     <a asp-page="/Admin/Repos/Index">Back to the list</a>

@@ -99,6 +99,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         {
             ScanStatus.Queued => "Waiting in the queue.",
             ScanStatus.Running => "The scan is running.",
+            ScanStatus.Failed when scan.Trial => $"Failed (trial): {gating} open finding(s) at {gate} or above (gate level: {gate}). Trial mode was on, so the status posted to the PR was succeeded and the PR was not blocked.",
             ScanStatus.Failed => $"Failed: {gating} open finding(s) at {gate} or above (gate level: {gate}).",
             ScanStatus.Succeeded => $"Passed: no open finding at {gate} or above (gate level: {gate})." + (waived > 0 ? $" {waived} waived." : ""),
             ScanStatus.Error => "The scan did not finish, so the PR status is error. The PR is never passed on an error.",

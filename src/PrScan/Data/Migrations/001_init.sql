@@ -8,7 +8,8 @@ CREATE TABLE repos (
   scan_drafts INTEGER NOT NULL DEFAULT 0,
   last_gc_at TEXT NULL,
   builtin_only INTEGER NOT NULL DEFAULT 0,
-  disabled_scanners TEXT NOT NULL DEFAULT ''
+  disabled_scanners TEXT NOT NULL DEFAULT '',
+  trial INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE scans (
@@ -39,7 +40,8 @@ CREATE TABLE scans (
   config_hash TEXT NULL,
   review_kind TEXT NULL,
   review_note TEXT NULL,
-  checks TEXT NULL
+  checks TEXT NULL,
+  trial INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX ix_scans_pr ON scans (repo_id, pr_id, id);
 CREATE INDEX ix_scans_status ON scans (status, id);

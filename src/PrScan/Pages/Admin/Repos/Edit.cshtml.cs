@@ -20,8 +20,9 @@ public sealed class RepoSettings
     public string? Provider { get; set; }
     public string Gate { get; set; } = "high";
     public bool ScanDrafts { get; set; }
+    public bool Trial { get; set; }
 
-    public static RepoSettings From(RepoRow r) => new() { Enabled = r.Enabled, Provider = r.Provider, Gate = r.Gate, ScanDrafts = r.ScanDrafts };
+    public static RepoSettings From(RepoRow r) => new() { Enabled = r.Enabled, Provider = r.Provider, Gate = r.Gate, ScanDrafts = r.ScanDrafts, Trial = r.Trial };
 
     /// <summary>Changed settings as name to (old, new). Never contains secrets: settings are plain switches and names.</summary>
     public Dictionary<string, (string Old, string New)> Diff(RepoSettings old)
@@ -32,6 +33,7 @@ public sealed class RepoSettings
         Add("provider", old.Provider ?? "default", Provider ?? "default");
         Add("gate", old.Gate, Gate);
         Add("scanDrafts", old.ScanDrafts.ToString().ToLowerInvariant(), ScanDrafts.ToString().ToLowerInvariant());
+        Add("trial", old.Trial.ToString().ToLowerInvariant(), Trial.ToString().ToLowerInvariant());
         return d;
     }
 
@@ -66,6 +68,12 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
         Settings.Provider = string.IsNullOrWhiteSpace(Settings.Provider) ? null : Settings.Provider.Trim();
         // The form never carries more than these fields, and each is checked against the configured lists.
         Errors = Settings.Validate(ProviderNames);
+        // A value that is not a switch ("maybe") would otherwise be read as off.
+        if (ModelState.TryGetValue("Settings.Trial", out var trial) && trial.Errors.Count > 0)
+        {
+            Errors.Add("Trial mode must be on or off.");
+            ModelState.Remove("Settings.Trial"); // the checkbox cannot be drawn from a value that is not a switch
+        }
         if (Errors.Count > 0) { Response.StatusCode = StatusCodes.Status400BadRequest; return Page(); }
 
         var old = RepoSettings.From(Repo);
@@ -74,6 +82,7 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
 
         var provider = Settings.Provider is null ? null : ProviderNames.First(n => n.Equals(Settings.Provider, StringComparison.OrdinalIgnoreCase));
         await repos.UpdateSettingsAsync(id, Settings.Enabled, provider, Settings.Gate, Settings.ScanDrafts, ct);
+        await repos.SetTrialAsync(id, Settings.Trial, ct);
         var detail = JsonSerializer.Serialize(new
         {
             repo = Repo.Project + "/" + Repo.Name,
