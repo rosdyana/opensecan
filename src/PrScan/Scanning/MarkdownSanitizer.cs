@@ -27,7 +27,9 @@ public static partial class MarkdownSanitizer
 
     private static string Plain(string s)
     {
-        s = s.Replace("&", "&amp;").Replace("<", "&lt;");
+        // A backtick outside a code span is literal text: as an entity it cannot open a span, and the backticks the rewrites below add
+        // are then the only ones left, so BareUrl's look-behind sees only those.
+        s = s.Replace("&", "&amp;").Replace("<", "&lt;").Replace("`", "&#96;");
         s = ImageInline().Replace(s, m => m.Groups[1].Value.Length > 0 ? $"[image: {m.Groups[1].Value}]" : "[image]");
         s = ImageRef().Replace(s, m => m.Groups[1].Value.Length > 0 ? $"[image: {m.Groups[1].Value}]" : "[image]");
         s = LinkInline().Replace(s, m => $"{m.Groups[1].Value} (`{m.Groups[2].Value.Trim()}`)");
@@ -40,7 +42,7 @@ public static partial class MarkdownSanitizer
     }
 
     // A fence needs a closing fence and starts a line; an inline span cannot contain a blank line. Anything else is plain text.
-    [GeneratedRegex(@"^(`{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$|(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(`{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$|(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)", RegexOptions.Multiline)]
     private static partial Regex CodeSpan();
 
     [GeneratedRegex(@"!\[([^\]]*)\]\([^)]*\)")]

@@ -150,6 +150,8 @@ public sealed class LoadedFile(string path, LoadStatus status, string reason, st
     {
         LoadStatus.TooLarge or LoadStatus.Unreadable => Reason,
         LoadStatus.Binary when textNamed => "the file looks like text by its name but holds binary data (not UTF-8 or UTF-16)",
+        // Without this, one NUL byte in a file with no extension would hide a secret in it from the report.
+        LoadStatus.Binary when !FileKinds.LooksLikeKnownBinary(Path) => "binary data in a file of no known binary type; it was not checked for secrets",
         _ when LongLines > 0 => $"{LongLines} line(s) are too long to scan; the rest of the file was scanned",
         _ => null,
     };

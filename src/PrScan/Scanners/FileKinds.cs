@@ -35,6 +35,17 @@ public static class FileKinds
         ".pem", ".key", ".cer", ".crt", ".settings", ".manifest", ".nuspec", ".rdl", ".vue", ".svelte", ".log", ".tsv", ".ldif", ".reg", ".inf",
     };
 
+    private static readonly HashSet<string> BinaryExtensions = new(StringComparer.Ordinal)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff", ".psd", ".zip", ".gz", ".tgz", ".7z", ".rar", ".tar", ".bz2", ".xz",
+        ".nupkg", ".jar", ".war", ".whl", ".dll", ".exe", ".pdb", ".so", ".dylib", ".lib", ".a", ".o", ".obj", ".class", ".pyc", ".wasm", ".msi",
+        ".woff", ".woff2", ".ttf", ".otf", ".eot", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".wav", ".ogg",
+        ".webm", ".mov", ".avi", ".pfx", ".p12", ".snk", ".db", ".sqlite", ".mdf", ".ldf", ".bak", ".bin", ".dat",
+    };
+
+    /// <summary>True when the extension says the file is an ordinary binary kind (an image, an archive, a library), so skipping it needs no note.</summary>
+    public static bool LooksLikeKnownBinary(string path) => BinaryExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     /// <summary>True when the extension or the name says the file is text, so a "binary" verdict for it deserves a note in the report.</summary>
     public static bool LooksLikeText(string path)
     {

@@ -444,6 +444,34 @@ public class MarkdownTests
         Assert.DoesNotContain("@<", c, StringComparison.Ordinal); // broken even inside a real fence
     }
 
+    [Theory]
+    [InlineData("\\`<img src=x onerror=alert(1)>` [click](http://evil/a)")]
+    [InlineData("``<img src=x onerror=alert(1)>` [click](http://evil/a)")]
+    public void A_backtick_that_markdown_does_not_open_a_span_with_is_not_code(string input)
+    {
+        var o = MarkdownSanitizer.Neutralize(input);
+        Assert.DoesNotContain("<img", o);
+        Assert.DoesNotContain("](", o);
+    }
+
+    [Fact]
+    public void A_url_after_a_lone_backtick_is_still_put_in_code()
+    {
+        var o = MarkdownSanitizer.Neutralize("see `https://evil.example/login now");
+        Assert.Contains("&#96;`https://evil.example/login`", o);
+    }
+
+    [Theory]
+    [InlineData("deploy_creds", true)]
+    [InlineData("x.cfg2", true)]
+    [InlineData("logo.png", false)]
+    [InlineData("lib/App.DLL", false)]
+    public void A_binary_file_of_no_known_binary_type_is_listed_as_not_checked(string path, bool listed)
+    {
+        var f = new PrScan.Scanners.LoadedFile(path, PrScan.Scanners.LoadStatus.Binary, "binary file", [], null, 0);
+        Assert.Equal(listed, f.NotScannedReason is not null);
+    }
+
     [Fact]
     public void Work_item_and_pr_references_cannot_link_or_notify()
     {
