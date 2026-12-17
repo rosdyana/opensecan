@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <PackageReference Include="Anthropic.Foundry" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
 
