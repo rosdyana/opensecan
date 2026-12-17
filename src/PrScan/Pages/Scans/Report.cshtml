@@ -12,8 +12,11 @@
           <h4><span class="sev sev-@f.Severity">@f.Severity</span> @f.Title</h4>
           <p class="meta">
             @f.Category
+            · <span class="source">@ReportModel.SourceLabel(f)@(f.RuleId.Length > 0 ? " / rule " + f.RuleId : "")</span>
             · <code>@f.File</code>@(f.Anchored ? ":" + f.Line : "")
             @if (!f.Anchored) { <span> · not on a changed line</span> }
+            @if (v.IsReportOnly) { <span> · report only: already there before this pull request</span> }
+            @if (Model.NoComment.Contains(f.Id)) { <span> · no comment in Azure DevOps: quality comment limit reached</span> }
             @if (v.IsWaived) { <span> · waived by @(f.WaivedBy ?? "unknown")</span> }
             @if (v.IsFixed) { <span> · fixed@(f.FixedCommit is { Length: > 0 } c ? " in " + Fmt.ShortSha(c) : "")</span> }
           </p>
@@ -47,6 +50,14 @@
     <p class="label">Error</p>
     <pre class="text">@s.Error</pre>
   }
+  @foreach (var w in Model.Warnings)
+  {
+    <div class="notice warn" role="alert"><strong>Warning:</strong> @w</div>
+  }
+  @if (!string.IsNullOrWhiteSpace(s.Checks))
+  {
+    <p class="muted">Checks that ran: @s.Checks.</p>
+  }
   @if (!Model.IsLatest)
   {
     <p class="muted">A newer scan of this PR exists.</p>
@@ -75,6 +86,7 @@
     </dd>
     <dt>Target branch</dt><dd><code>@s.TargetRef</code></dd>
     <dt>Commit</dt><dd><code>@Fmt.ShortSha(s.SourceCommit)</code></dd>
+    <dt>Checks that ran</dt><dd>@(s.Checks ?? "n/a")</dd>
     <dt>Review</dt><dd>@(s.ReviewKind ?? "n/a")@(string.IsNullOrEmpty(s.ReviewNote) ? "" : " - " + s.ReviewNote)</dd>
     <dt>Provider and model</dt><dd>@(s.Provider ?? "n/a") / @(s.Model ?? "n/a")</dd>
     <dt>Trigger</dt><dd>@s.Trigger@(s.RequestedBy is null ? "" : " by " + s.RequestedBy)</dd>
@@ -109,6 +121,17 @@
         }
       </select>
     </label>
+    <label>Source
+      <select name="source">
+        <option value="">All</option>
+        <option value="@ReportFilter.AiSource" selected="@(Model.Filter.Source == ReportFilter.AiSource)">AI review</option>
+        <option value="@ReportFilter.BuiltInSource" selected="@(Model.Filter.Source == ReportFilter.BuiltInSource)">Built-in checks (all)</option>
+        @foreach (var x in Model.Sources.Where(x => x != ReportFilter.AiSource))
+        {
+          <option value="@x" selected="@(x == Model.Filter.Source)">Built-in: @x</option>
+        }
+      </select>
+    </label>
     <label>Show
       <select name="show">
         @foreach (var x in ReportFilter.Shows)
@@ -128,7 +151,7 @@
   {
     <p class="notice">Showing the first @ReportModel.MaxShown findings; @Model.Hidden more match. Narrow the filter.</p>
   }
-  @if (Model.Open.Count + Model.Waived.Count + Model.Fixed.Count == 0)
+  @if (Model.Open.Count + Model.ReportOnly.Count + Model.Waived.Count + Model.Fixed.Count == 0)
   {
     <p>No findings match.</p>
   }
@@ -136,15 +159,30 @@
   @if (Model.Open.Count > 0)
   {
     <h3>Open (@Model.Open.Count)</h3>
-    @foreach (var sev in PrScan.Scanning.Severities.All)
+    <p class="muted">Findings this pull request introduced. Only these can fail it.</p>
+    @foreach (var (heading, ofKind) in new[] { ("Built-in checks", true), ("AI review", false) })
     {
-      var group = Model.Open.Where(v => v.F.Severity == sev).ToList();
-      if (group.Count == 0) { continue; }
-      <h3 class="sevhead sev-@sev">@sev (@group.Count)</h3>
-      @foreach (var v in group) { Finding(v); }
+      var part = Model.Open.Where(v => v.F.IsBuiltIn == ofKind).ToList();
+      if (part.Count == 0) { continue; }
+      <section aria-label="@heading, open findings">
+      <h3>@heading (@part.Count)</h3>
+      @foreach (var sev in PrScan.Scanning.Severities.All)
+      {
+        var group = part.Where(v => v.F.Severity == sev).ToList();
+        if (group.Count == 0) { continue; }
+        <h4 class="sevhead sev-@sev">@sev (@group.Count)</h4>
+        @foreach (var v in group) { Finding(v); }
+      }
+      @* Findings with a severity outside the known list are still shown. *@
+      @foreach (var v in part.Where(v => !PrScan.Scanning.Severities.All.Contains(v.F.Severity))) { Finding(v); }
+      </section>
     }
-    @* Findings with a severity outside the known list are still shown. *@
-    @foreach (var v in Model.Open.Where(v => !PrScan.Scanning.Severities.All.Contains(v.F.Severity))) { Finding(v); }
+  }
+  @if (Model.ReportOnly.Count > 0)
+  {
+    <h3>Report only (@Model.ReportOnly.Count)</h3>
+    <p class="muted">Problems that were already there before this pull request. They are listed for information; they are not open findings, get no comment and never fail the PR.</p>
+    @foreach (var v in Model.ReportOnly) { Finding(v); }
   }
   @if (Model.Waived.Count > 0)
   {

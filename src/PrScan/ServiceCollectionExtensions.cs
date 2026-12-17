@@ -42,6 +42,8 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<IScanner>(sp => new RuleScanner(sp.GetRequiredService<RuleCatalog>(), "code", "code rules"));
         s.AddSingleton<IScanner>(sp => new RuleScanner(sp.GetRequiredService<RuleCatalog>(), "config", "config rules"));
         s.AddSingleton<IScanner, SizeScanner>();
+        s.AddSingleton<IScanner, DependencyScanner>();
+        s.AddSingleton<IScanner, QualityScanner>();
         s.AddSingleton<ScannerRunner>();
         s.AddHostedService<RuleCatalogCheck>();
 

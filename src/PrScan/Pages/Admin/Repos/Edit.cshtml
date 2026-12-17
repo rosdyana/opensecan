@@ -38,6 +38,27 @@
   <label class="check">
     <input type="checkbox" asp-for="Settings.ScanDrafts"> Also scan draft pull requests
   </label>
+  <fieldset>
+    <legend>Checks</legend>
+    <label class="check">
+      <input type="checkbox" name="Settings.AiReview" value="true" checked="@(Model.Settings.AiReview ?? true)">
+      <input type="hidden" name="Settings.AiReview" value="false">
+      AI review (switched off: only the built-in checks run, no code goes to an AI provider)
+    </label>
+    @foreach (var (sid, label) in Model.ScannerChoices)
+    {
+      <label class="check">
+        <input type="checkbox" name="Settings.Scanners[@sid]" value="true" checked="@(Model.Settings.Scanners.GetValueOrDefault(sid, true))">
+        <input type="hidden" name="Settings.Scanners[@sid]" value="false">
+        Built-in check: @label
+      </label>
+    }
+    <label class="check">
+      <input type="checkbox" name="Settings.QualityGate" value="true" checked="@(Model.Settings.QualityGate ?? false)">
+      <input type="hidden" name="Settings.QualityGate" value="false">
+      Quality findings can fail a PR (otherwise they are only reported)
+    </label>
+  </fieldset>
   <p>
     <button type="submit">Save</button>
     <a asp-page="/Admin/Repos/Index">Back to the list</a>

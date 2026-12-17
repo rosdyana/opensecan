@@ -196,14 +196,16 @@
       "py"
     ],
     "globs": [],
-    "pattern": "^\\s*(?:import\\s+i?pdb(?:\\s*;\\s*i?pdb\\.set_trace\\s*\\(\\s*\\))?|i?pdb\\.set_trace\\s*\\(\\s*\\)|breakpoint\\s*\\(\\s*\\))\\s*$",
+    "pattern": "^\\s*(?:import\\s+(?:pdb|ipdb|pudb)(?:\\s*;\\s*(?:pdb|ipdb|pudb)\\.set_trace\\s*\\(\\s*\\))?|(?:pdb|ipdb|pudb)\\.set_trace\\s*\\(\\s*\\)|breakpoint\\s*\\(\\s*\\))\\s*$",
     "message": "This call stops the program in a debugger and was probably left in by mistake.",
     "fix": "Remove the call.",
     "matches": [
       "    breakpoint()",
-      "import pdb; pdb.set_trace()"
+      "import pdb; pdb.set_trace()",
+      "    pudb.set_trace()"
     ],
     "nonMatches": [
+      "import db",
       "breakpoints = []",
       "def breakpoint_hit(): pass"
     ]

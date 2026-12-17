@@ -32,6 +32,7 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
         Need(s.MaxToolCalls >= 1, "PrScan:Scan:MaxToolCalls must be at least 1");
         Need(s.MaxTotalTokens >= 1000, "PrScan:Scan:MaxTotalTokens must be at least 1000");
         Need(s.RetentionDays >= 1, "PrScan:Scan:RetentionDays must be at least 1");
+        Need(s.MaxQualityComments is >= 0 and <= 200, "PrScan:Scan:MaxQualityComments must be 0..200");
         Need(s.ScannerTimeoutSeconds >= 1, "PrScan:Scan:ScannerTimeoutSeconds must be at least 1");
         Need(s.MaxScanFileBytes >= 1024, "PrScan:Scan:MaxScanFileBytes must be at least 1024");
         Need(s.MaxScanLineChars >= 200, "PrScan:Scan:MaxScanLineChars must be at least 200");

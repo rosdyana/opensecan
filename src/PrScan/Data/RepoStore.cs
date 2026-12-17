@@ -2,10 +2,10 @@ namespace PrScan.Data;
 
 public sealed class RepoStore(Db db)
 {
-    private const string Cols = "id, project, name, enabled, provider, gate, scan_drafts, builtin_only, disabled_scanners";
+    private const string Cols = "id, project, name, enabled, provider, gate, scan_drafts, builtin_only, disabled_scanners, quality_gate";
 
     private static RepoRow Map(Microsoft.Data.Sqlite.SqliteDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt32(3) == 1, r.Str(4), r.GetString(5), r.GetInt32(6) == 1, r.GetInt32(7) == 1, r.GetString(8));
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt32(3) == 1, r.Str(4), r.GetString(5), r.GetInt32(6) == 1, r.GetInt32(7) == 1, r.GetString(8), r.GetInt32(9) == 1);
 
     public async Task<RepoRow?> GetAsync(string id, CancellationToken ct = default)
     {
@@ -53,5 +53,12 @@ public sealed class RepoStore(Db db)
         await using var c = await db.OpenAsync(ct);
         await Sql.ExecAsync(c, "UPDATE repos SET builtin_only=$b, disabled_scanners=$d WHERE id=$id",
             [("$b", builtInOnly ? 1 : 0), ("$d", string.Join(',', disabledScanners.Order(StringComparer.Ordinal))), ("$id", id)], ct: ct);
+    }
+
+    /// <summary>F75: whether findings of the quality category may fail a PR in this repository.</summary>
+    public async Task SetQualityGateAsync(string id, bool qualityGate, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        await Sql.ExecAsync(c, "UPDATE repos SET quality_gate=$q WHERE id=$id", [("$q", qualityGate ? 1 : 0), ("$id", id)], ct: ct);
     }
 }

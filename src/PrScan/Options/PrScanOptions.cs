@@ -50,6 +50,8 @@ public sealed class ScanOptions
     public long MaxScanFileBytes { get; set; } = 4 * 1024 * 1024;
     /// <summary>A file with a longer line is only partly scanned and is listed as such.</summary>
     public int MaxScanLineChars { get; set; } = 20_000;
+    /// <summary>F76: most quality comment threads per PR, from all sources together. 0 means none.</summary>
+    public int MaxQualityComments { get; set; } = 10;
     public int SizeMaxFileLines { get; set; } = 1000;
     public int SizeMaxFunctionLines { get; set; } = 100;
     public int SizeMaxNesting { get; set; } = 5;

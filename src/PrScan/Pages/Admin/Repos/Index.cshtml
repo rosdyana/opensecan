@@ -25,6 +25,8 @@ else
         <th scope="col">Enabled</th>
         <th scope="col">Provider</th>
         <th scope="col">Gate</th>
+        <th scope="col">Checks</th>
+        <th scope="col">Quality can fail</th>
         <th scope="col">Draft PRs</th>
         <th scope="col"><span class="sr">Edit</span></th>
       </tr>
@@ -37,6 +39,8 @@ else
           <td>@(r.Enabled ? "yes" : "no")</td>
           <td>@(r.Provider ?? "default")</td>
           <td>@r.Gate</td>
+          <td>@(r.BuiltInOnly ? "built-in only" : "AI review") @(r.DisabledScannerSet.Count > 0 ? $"({r.DisabledScannerSet.Count} check(s) off)" : "")</td>
+          <td>@(r.QualityGate ? "yes" : "no")</td>
           <td>@(r.ScanDrafts ? "scanned" : "skipped")</td>
           <td><a asp-page="/Admin/Repos/Edit" asp-route-id="@r.Id">Edit<span class="sr"> @r.Project / @r.Name</span></a></td>
         </tr>

@@ -6,13 +6,20 @@ public static class Gate
 {
     public static readonly string[] Thresholds = Severities.All;
 
-    /// <summary>Fails when an open, not waived finding is at or above the threshold. Unanchored findings count too; problems that were already there (report-only) never do.</summary>
-    public static bool Fails(IEnumerable<FindingRow> findings, string threshold)
-    {
-        var min = Severities.Rank(threshold);
-        return findings.Any(f => f.State == FindingState.Open && !f.Waived && !f.Existing && Severities.Rank(f.Severity) >= min);
-    }
+    /// <summary>The category of code quality and slop findings, from any source (built-in rules or the AI).</summary>
+    public const string QualityCategory = "quality";
 
-    public static string Result(IEnumerable<FindingRow> findings, string threshold) =>
-        Fails(findings, threshold) ? ScanStatus.Failed : ScanStatus.Succeeded;
+    /// <summary>
+    /// The one rule for what can fail a PR: open, not waived, not a problem that was already there (report-only), at or above the
+    /// threshold and, for the quality category, only when the repository opted in (F75). Unanchored findings count too.
+    /// </summary>
+    public static bool Counts(FindingRow f, string threshold, bool qualityGate) =>
+        f.State == FindingState.Open && !f.Waived && !f.Existing && Severities.Rank(f.Severity) >= Severities.Rank(threshold)
+        && (qualityGate || f.Category != QualityCategory);
+
+    public static bool Fails(IEnumerable<FindingRow> findings, string threshold, bool qualityGate) =>
+        findings.Any(f => Counts(f, threshold, qualityGate));
+
+    public static string Result(IEnumerable<FindingRow> findings, string threshold, bool qualityGate) =>
+        Fails(findings, threshold, qualityGate) ? ScanStatus.Failed : ScanStatus.Succeeded;
 }

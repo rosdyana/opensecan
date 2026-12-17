@@ -5,12 +5,12 @@ namespace PrScan.Data;
 public sealed class ScanStore(Db db, TimeProvider time)
 {
     private const string Cols = "id, repo_id, pr_id, source_commit, target_ref, title, status, attempt, trigger_kind, provider, model, queued_at, started_at, " +
-        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by, merge_base, config_hash, review_kind, review_note, checks";
+        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by, merge_base, config_hash, review_kind, review_note, checks, warnings";
 
     internal static ScanRow Map(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt32(7),
         r.GetString(8), r.Str(9), r.Str(10), r.Time(11)!.Value, r.Time(12), r.Time(13), r.Str(14), r.Str(15), r.Str(16),
-        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22), r.Str(23), r.Str(24), r.Str(25), r.Str(26), r.Str(27));
+        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22), r.Str(23), r.Str(24), r.Str(25), r.Str(26), r.Str(27), r.Str(28));
 
     private string Now => Sql.Utc(time.GetUtcNow());
 
@@ -95,6 +95,14 @@ public sealed class ScanStore(Db db, TimeProvider time)
     {
         await using var c = await db.OpenAsync(ct);
         await Sql.ExecAsync(c, "UPDATE scans SET checks=$c WHERE id=$i", [("$c", checks), ("$i", id)], ct: ct);
+    }
+
+    /// <summary>Warnings of the scanners (one per line). They are about the result, not the process, so they are stored with the scan.</summary>
+    public async Task SetWarningsAsync(long id, IReadOnlyList<string> warnings, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        await Sql.ExecAsync(c, "UPDATE scans SET warnings=$w WHERE id=$i",
+            [("$w", warnings.Count == 0 ? null : string.Join('\n', warnings.Select(w => w.ReplaceLineEndings(" ")))), ("$i", id)], ct: ct);
     }
 
     public async Task SetIterationAsync(long id, long iteration, CancellationToken ct = default)

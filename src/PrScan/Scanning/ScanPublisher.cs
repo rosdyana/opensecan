@@ -28,21 +28,23 @@ public sealed class ScanPublisher(
         var iteration = scan.IterationId is { } it ? (int)it : await LatestIterationAsync(repo.Id, pr.PullRequestId, ct);
         var changeIds = await ChangeIdsAsync(repo.Id, pr.PullRequestId, iteration, ct);
 
+        var noComment = QualityCap.Suppressed(rows, threads, options.Value.Scan.MaxQualityComments);
         foreach (var row in rows)
         {
             ct.ThrowIfCancellationRequested();
+            if (noComment.Contains(row.Id)) continue; // quality findings over the cap are only in the report
             await PublishFindingAsync(scan, repo, pr, row, threads, changeIds, iteration, ourId, ct);
         }
 
         // Re-read so the summary and gate see thread ids and waivers as they are now.
         rows = await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct);
-        var failed = Gate.Fails(rows, repo.Gate);
+        var failed = Gate.Fails(rows, repo.Gate, repo.QualityGate);
         await PublishSummaryAsync(scan, repo, pr, rows, failed, threads, ct);
 
         // The final status comes last: nothing above can leave a "succeeded" behind a failed publish.
         var status = failed ? ScanStatus.Failed : ScanStatus.Succeeded;
         await scans.SetGateAsync(scan.Id, status, status, ct);
-        await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed, scan.Checks ?? runner.WhatRan(repo)), iteration, ct);
+        await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed, scan.Checks ?? runner.WhatRan(repo), repo.QualityGate), iteration, ct);
         await scans.SetPublishedAsync(scan.Id, ct);
     }
 
@@ -55,13 +57,13 @@ public sealed class ScanPublisher(
     }
 
     /// <summary>The status text. <paramref name="what"/> says what ran, so a built-in only scan never claims to be AI.</summary>
-    public static string Describe(IReadOnlyList<FindingRow> rows, string gate, bool failed, string what)
+    public static string Describe(IReadOnlyList<FindingRow> rows, string gate, bool failed, string what, bool qualityGate = false)
     {
         var open = OpenRows(rows).ToList();
         if (!failed) return open.Count == 0 ? $"PR scan passed ({what}): no open findings" : $"PR scan passed ({what}): {open.Count} open finding(s) below the {gate} gate";
         var min = Severities.Rank(gate);
         var counts = Severities.All.Where(s => Severities.Rank(s) >= min)
-            .Select(s => (s, n: open.Count(r => r.Severity == s))).Where(x => x.n > 0)
+            .Select(s => (s, n: open.Count(r => r.Severity == s && Gate.Counts(r, gate, qualityGate)))).Where(x => x.n > 0)
             .Select(x => $"{x.n} {x.s}");
         return $"PR scan failed ({what}): {string.Join(", ", counts)} (gate: {gate} or higher)";
     }
@@ -197,8 +199,10 @@ public sealed class ScanPublisher(
         List<AdoThread> threads, CancellationToken ct)
     {
         var prId = pr.PullRequestId;
-        var notScanned = (await scans.SkippedAsync(scan.Id, ct)).Count(x => x.Reason.StartsWith("not scanned by", StringComparison.Ordinal));
-        var content = SummaryContent(scan, repo, rows, failed, notScanned);
+        var skippedList = await scans.SkippedAsync(scan.Id, ct);
+        var notScanned = skippedList.Count(x => x.Reason.StartsWith("not scanned by", StringComparison.Ordinal));
+        var notChecked = skippedList.Count(x => x.Reason.StartsWith("not checked by", StringComparison.Ordinal));
+        var content = SummaryContent(scan, repo, rows, failed, notScanned, notChecked);
         var ps = await scans.GetPrStateAsync(repo.Id, prId, ct);
         var thread = ps.SummaryThreadId is { } id ? threads.FirstOrDefault(t => t.Id == id) : null;
         thread ??= threads.FirstOrDefault(t => t.Prop(ThreadSync.KindProp) == "summary");
@@ -216,11 +220,12 @@ public sealed class ScanPublisher(
         await scans.SavePrStateAsync(ps with { SummaryThreadId = thread.Id, SummaryCommentId = commentId }, ct);
     }
 
-    private string SummaryContent(ScanRow scan, RepoRow repo, IReadOnlyList<FindingRow> rows, bool failed, int notScanned)
+    private string SummaryContent(ScanRow scan, RepoRow repo, IReadOnlyList<FindingRow> rows, bool failed, int notScanned, int notChecked)
     {
         var open = OpenRows(rows).ToList();
         var sb = new StringBuilder();
         sb.Append(failed ? "## PR scan: FAILED\n\n" : "## PR scan: passed\n\n");
+        foreach (var w in scan.WarningList) sb.Append("**Warning:** ").Append(MarkdownSanitizer.Neutralize(w)).Append("\n\n");
         sb.Append($"Checks that ran: {scan.Checks ?? runner.WhatRan(repo)}.\n\n");
         sb.Append($"The gate fails the PR on an open finding of severity **{repo.Gate}** or higher.\n\n");
         sb.Append("| Severity | Open |\n|---|---|\n");
@@ -228,9 +233,14 @@ public sealed class ScanPublisher(
         var waived = rows.Count(r => r.State == FindingState.Open && r.Waived);
         var fixedN = rows.Count(r => r.State == FindingState.Fixed && !r.Existing);
         sb.Append($"\nWaived: {waived}. Fixed: {fixedN}.\n\n");
+        var capped = QualityCap.WithoutComment(rows).Count();
         var existing = rows.Count(r => r.State == FindingState.Open && r.Existing && !r.Waived);
         if (existing > 0)
             sb.Append($"Existing problems in touched files (report only, not counted by the gate): {existing}. See the report.\n\n");
+        if (capped > 0)
+            sb.Append($"Quality findings without a comment: {capped}. At most {options.Value.Scan.MaxQualityComments} quality comments are posted per pull request, the most serious first; the others are only in the report.\n\n");
+        if (notChecked > 0)
+            sb.Append($"Dependency items not checked: {notChecked} (for example a version that cannot be compared). The report lists them.\n\n");
         if (notScanned > 0)
             sb.Append($"Not fully scanned by the built-in checks: {notScanned} file(s), because of a size limit or an unreadable file. The report lists them.\n\n");
 
@@ -239,7 +249,7 @@ public sealed class ScanPublisher(
         if (!string.IsNullOrWhiteSpace(scan.Summary)) sb.Append(MarkdownSanitizer.Neutralize(scan.Summary)).Append("\n\n");
 
         // Every open finding normally has a thread; only one that could not get one is told here.
-        var loose = open.Where(r => r.ThreadId is null).ToList();
+        var loose = open.Where(r => r.ThreadId is null && !(r.Category == Gate.QualityCategory && !r.Waived)).ToList();
         if (loose.Count > 0)
         {
             sb.Append("### Findings without a thread\n\n");

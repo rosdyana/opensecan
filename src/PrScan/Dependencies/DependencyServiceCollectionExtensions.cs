@@ -26,6 +26,7 @@ public static class DependencyServiceCollectionExtensions
         s.AddSingleton(new PackageSetBuilder());
         s.AddSingleton(sp => new DependencyAnalyzer(sp.GetRequiredService<IAdvisorySource>(), sp.GetRequiredService<IOptions<PrScanOptions>>().Value.Osv.MaxParallelChecks));
         s.AddSingleton<DependencyScanService>();
+        s.AddSingleton<OsvUpdateTrigger>();
         s.AddHostedService<OsvUpdateService>();
         return s;
     }

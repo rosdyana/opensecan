@@ -45,7 +45,6 @@ public static class QualityRules
 
     // Code rules
     public static readonly QualityRule JsConsole = R("js.console-log", "Debug output left in code", Low, QualityKind.Quality, Js, "Remove it or use the project's logger.");
-    public static readonly QualityRule JsDebugger = R("js.debugger", "debugger statement", Medium, QualityKind.Quality, Js, "Remove the debugger statement.");
     public static readonly QualityRule JsAny = R("js.any", "Use of any", Low, QualityKind.Quality, Ts, "Use a specific type or unknown.");
     public static readonly QualityRule JsTsIgnore = R("js.ts-ignore", "TypeScript check silenced", Low, QualityKind.Quality, Ts, "Fix the type error, or use @ts-expect-error with a reason.");
     public static readonly QualityRule JsEslintDisable = R("js.eslint-disable", "Lint rule disabled without a reason", Low, QualityKind.Quality, Js, "Add a reason after -- or fix the code.");
@@ -75,7 +74,6 @@ public static class QualityRules
     public static readonly QualityRule PySwallowed = R("py.swallowed-error", "Error swallowed", Medium, QualityKind.Quality, Py, "Handle, log or re-raise the error, or explain in a comment why it is ignored.");
     public static readonly QualityRule PyMutableDefault = R("py.mutable-default", "Mutable default argument", Medium, QualityKind.Quality, Py, "Default to None and create the object inside the function.");
     public static readonly QualityRule PyPrint = R("py.print", "Debug output left in code", Low, QualityKind.Quality, Py, "Remove it or use the logging module.");
-    public static readonly QualityRule PyBreakpoint = R("py.breakpoint", "Debugger call left in code", Medium, QualityKind.Quality, Py, "Remove the debugger call.");
     public static readonly QualityRule PyUnusedImport = R("py.unused-import", "Unused import", Low, QualityKind.Quality, Py, "Remove the import.");
     public static readonly QualityRule PyUnusedLocal = R("py.unused-local", "Unused local variable", Low, QualityKind.Quality, Py, "Remove the variable, keeping the call if it has side effects.");
     public static readonly QualityRule PyUnreachable = R("py.unreachable-code", "Unreachable code", Medium, QualityKind.Quality, Py, "Remove the code or the early exit above it.");
@@ -83,6 +81,9 @@ public static class QualityRules
     public static readonly QualityRule PyTestNoAssert = R("py.test-no-assert", "Test without assertions", Low, QualityKind.Slop, Py, "Add an assertion for the behavior under test.");
     public static readonly QualityRule PyBareSuppression = R("py.bare-suppression", "Check silenced without a reason", Low, QualityKind.Quality, Py, "Name the rule and add the reason.");
     public static readonly QualityRule PyWrapper = R("py.meaningless-wrapper", "Wrapper adds nothing", Low, QualityKind.Slop, Py, "Call the wrapped function directly and delete the wrapper.");
+
+    // Debugger statements (debugger; Debugger.Break(); breakpoint(), pdb) are reported by the built-in code rules (js-, cs- and py-debugger-statement),
+    // not here: one problem must give one finding.
 
     /// <summary>All rules, in declaration order.</summary>
     public static IReadOnlyList<QualityRule> All { get; } = typeof(QualityRules)

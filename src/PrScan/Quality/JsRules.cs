@@ -197,7 +197,6 @@ internal sealed partial class JsRules
                 case 5 when w.SequenceEqual("throw") || w.SequenceEqual("break"): CheckExit(k); break;
                 case 8 when w.SequenceEqual("continue"): CheckExit(k); break;
                 case 7 when w.SequenceEqual("console"): if (!tooling && !isTestFile) CheckConsole(k); break;
-                case 8 when w.SequenceEqual("debugger"): CheckDebugger(k); break;
                 case 8 when w.SequenceEqual("function"): CheckWrapperFunction(k); break;
             }
             if (w.SequenceEqual("it") || w.SequenceEqual("test") || w.SequenceEqual("describe") || w.SequenceEqual("context")
@@ -310,15 +309,6 @@ internal sealed partial class JsRules
         var m = Txt(k + 2);
         if (m.SequenceEqual("log") || m.SequenceEqual("debug") || m.SequenceEqual("trace") || m.SequenceEqual("dir"))
             _c.Report(JsConsole, LineOfTok(k), "console." + Safe.Name(m) + " looks like leftover debug output.");
-    }
-
-    private void CheckDebugger(int k)
-    {
-        if (IsDotAccess(k)) return;
-        var stmtStart = k == 0 || IsP(k - 1, ';') || IsP(k - 1, '{') || IsP(k - 1, '}');
-        if (!stmtStart) return;
-        if (IsP(k + 1, ';') || k + 1 >= _s.Length || IsP(k + 1, '}') || _s[k + 1].Line > _s[k].Line)
-            _c.Report(JsDebugger, LineOfTok(k), "A debugger statement was left in the code.");
     }
 
     private void CheckCatch(int k)

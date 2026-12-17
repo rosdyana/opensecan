@@ -497,8 +497,6 @@ internal sealed partial class CSharpRules
         var recv = ma.Expression;
         if (recv is IdentifierNameSyntax { Identifier.ValueText: "Console" } && name is "WriteLine" or "Write")
             _consoleCalls.Add((LineOf(inv), "Console." + name));
-        else if (recv is IdentifierNameSyntax { Identifier.ValueText: "Debugger" } && name is "Break" or "Launch")
-            _c.Report(CsConsole, LineOf(inv), "Debugger." + name + " was left in the code.");
         else if (recv is IdentifierNameSyntax { Identifier.ValueText: "Task" } && name is "WaitAll" or "WaitAny")
             Blocking(inv, "Task." + name + " blocks the calling thread.");
         else if (name == "Wait" && inv.ArgumentList.Arguments.Count == 0 && IsAsyncCall(recv))

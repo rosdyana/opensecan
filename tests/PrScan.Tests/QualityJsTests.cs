@@ -13,7 +13,6 @@ public class QualityJsRuleTests
         new("js.console-log", Js, "const s = \"console.log(1)\"; // console.log(2)\nconst t = `console.log(3)`;", false),
         new("js.console-log", "src/cli.js", "console.log(1);", false),
         new("js.console-log", Js, "#!/usr/bin/env node\nconsole.log(1);", false),
-        .. Q.Pair("js.debugger", Js, "function f() {\n  debugger;\n}", "const s = \"debugger;\";"),
         .. Q.Pair("js.any", Ts, "let x: any = 1;", "let x: unknown = 1;"),
         new("js.any", Ts, "const y = z as any;", true),
         new("js.any", Ts, "const y: Array<any> = [];", true),
