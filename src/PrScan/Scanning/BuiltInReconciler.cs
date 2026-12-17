@@ -53,6 +53,7 @@ public static class BuiltInReconciler
             if (!run.EnabledIds.Contains(e.Source)) output.Add(Fix(row, SwitchedOff, commit));
             // Not scanned (over a limit): nothing can be said, so the finding stays open as it was.
             else if (run.Unscanned.TryGetValue(e.Source, out var skipped) && skipped.Contains(e.File)) output.Add(row);
+            else if (run.KeepOpen.TryGetValue(e.Source, out var keep) && keep(e.File)) output.Add(row);
             else output.Add(Fix(row, prPaths.Contains(e.File) ? "the scanner no longer reports it in this commit" : "the file is no longer part of this pull request", commit));
         }
         return output;

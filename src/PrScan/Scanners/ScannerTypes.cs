@@ -16,7 +16,14 @@ public sealed record ScannerFinding(
 /// What one scanner did. <see cref="Unscanned"/> are changed files it could not (fully) scan because of a limit: their open findings
 /// stay open. <see cref="Skipped"/> says why, for the report; nothing is ever dropped without a line there.
 /// </summary>
-public sealed record ScannerResult(IReadOnlyList<ScannerFinding> Findings, IReadOnlySet<string> Unscanned, IReadOnlyList<Skipped> Skipped);
+public sealed record ScannerResult(IReadOnlyList<ScannerFinding> Findings, IReadOnlySet<string> Unscanned, IReadOnlyList<Skipped> Skipped)
+{
+    /// <summary>Things the user must know although the scan did not fail, for example a missing vulnerability database. Shown in the summary comment and the report.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>For files that cannot be listed in <see cref="Unscanned"/> because the scanner does not know the old findings: true means open findings in that file stay open.</summary>
+    public Func<string, bool>? KeepOpen { get; init; }
+}
 
 public interface IScanner
 {
@@ -37,6 +44,9 @@ public sealed record BuiltInRun(
     IReadOnlySet<string> EnabledIds, IReadOnlyList<Skipped> Skipped, IReadOnlyList<string> Labels)
 {
     public static readonly BuiltInRun None = new([], new Dictionary<string, IReadOnlySet<string>>(), new HashSet<string>(), [], []);
+
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyDictionary<string, Func<string, bool>> KeepOpen { get; init; } = new Dictionary<string, Func<string, bool>>();
 }
 
 public static class BuiltInIdentity
@@ -234,12 +244,34 @@ public sealed class ScanFileLoader(GitService git, string repoId, string baseSha
         return new LoadedFile(path, LoadStatus.Ok, "", lines, added, longLines);
     }
 
+    private const long MaxAnchorDiffBytes = 16L * 1024 * 1024;
+
+    /// <summary>
+    /// The added line ranges of a file for anchoring a comment, without reading the file (a lock file can be much larger than the scan limit).
+    /// Null when the diff is too large or cannot be produced: the finding is then not anchored. An added file has only added lines.
+    /// </summary>
+    public async Task<List<(int Start, int Count)>?> AddedRangesAsync(ChangedFile f, CancellationToken ct)
+    {
+        if (f.Status == 'A') return [(1, int.MaxValue / 2)];
+        if (f.Status == 'D' || f.Binary) return null;
+        var ranges = await git.AddedRangesAsync(repoId, baseSha, sourceSha, f.Path, MaxDiffBytes, scanToken);
+        ct.ThrowIfCancellationRequested();
+        return ranges;
+    }
+
     private static LoadedFile Fail(string path, LoadStatus status, string reason) => new(path, status, reason, [], null, 0);
 }
 
+/// <summary>Where a scan reads from, for scanners that need more than the changed files (the dependency scanner reads whole commits).</summary>
+public sealed record ScanSource(GitService Git, string RepoId, string BaseSha, string SourceSha);
+
 /// <summary>What a scanner gets: the changed files of the whole PR (not only those the AI reviews) and a loader.</summary>
-public sealed class ScanInput(IReadOnlyList<ChangedFile> files, ScanFileLoader loader, ScanOptions options)
+public sealed class ScanInput(IReadOnlyList<ChangedFile> files, ScanFileLoader loader, ScanOptions options, ScanSource? source = null)
 {
+    /// <summary>Every changed path, deleted files included.</summary>
+    public IReadOnlyList<ChangedFile> AllChanged { get; } = files;
+    public ScanSource? Source { get; } = source;
+
     private readonly List<Regex> _skip = [.. options.EffectiveSkipGlobs.Select(FileKinds.Glob)];
 
     /// <summary>Every added or modified file, in path order, binary ones included (the loader decides what can be read). Deleted files are not in the list.</summary>

@@ -254,7 +254,7 @@ public class AnchoringAndMatchingTests
         Assert.True(!fresh.Waived && fresh.Severity == "critical" && fresh.ThreadId is null);
         Assert.True(old.Waived);
         Assert.Equal("old low problem", old.Title);
-        Assert.True(Gate.Fails(rows, "high"));
+        Assert.True(Gate.Fails(rows, "high", false));
     }
 
     [Fact]
@@ -399,12 +399,16 @@ public class AnchoringAndMatchingTests
     {
         FindingRow F(string sev, string state = "open", bool waived = false, bool anchored = true) =>
             Row(1, "x") with { Severity = sev, State = state, Waived = waived, Anchored = anchored };
-        Assert.False(Gate.Fails([F("medium")], "high"));
-        Assert.True(Gate.Fails([F("high")], "high"));
-        Assert.True(Gate.Fails([F("critical", anchored: false)], "high"));
-        Assert.False(Gate.Fails([F("critical", waived: true)], "high"));
-        Assert.False(Gate.Fails([F("critical", state: "fixed")], "high"));
-        Assert.True(Gate.Fails([F("low")], "low"));
+        Assert.False(Gate.Fails([F("medium")], "high", false));
+        Assert.True(Gate.Fails([F("high")], "high", false));
+        Assert.True(Gate.Fails([F("critical", anchored: false)], "high", false));
+        Assert.False(Gate.Fails([F("critical", waived: true)], "high", false));
+        Assert.False(Gate.Fails([F("critical", state: "fixed")], "high", false));
+        Assert.True(Gate.Fails([F("low")], "low", false));
+        // F75: a quality finding fails a PR only when the repository opted in, whatever its severity or source
+        Assert.False(Gate.Fails([F("high") with { Category = "quality" }], "high", false));
+        Assert.True(Gate.Fails([F("high") with { Category = "quality" }], "high", true));
+        Assert.False(Gate.Fails([F("high") with { Category = "security", Existing = true }], "high", true));
     }
 }
 

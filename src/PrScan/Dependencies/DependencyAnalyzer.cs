@@ -21,6 +21,9 @@ public sealed record AdvisoryHit(
     string Id, IReadOnlyList<string> Cves, string Summary, SeverityLevel Severity, bool SeverityKnown, double? Score,
     IReadOnlyList<string> AllIds, bool IsMalicious, bool IsIntroduced);
 
+/// <summary>Where a package is declared: a file and a 1-based line (0 when the parser has no line). Untrusted, like the package name.</summary>
+public sealed record PackageLocation(string File, int Line);
+
 /// <summary>
 /// One vulnerable package version (never one result per advisory). Name, Version and Files come from untrusted PR files:
 /// the publisher must neutralize them before posting.
@@ -31,8 +34,12 @@ public sealed record AdvisoryHit(
 public sealed record VulnerablePackage(
     string Ecosystem, string Name, string Version, PackageStatus Status, IReadOnlyList<AdvisoryHit> Advisories,
     SeverityLevel WorstSeverity, bool WorstSeverityAssumed, string? FixedVersion, IReadOnlyList<string> Files,
-    DependencyKind Kind, IReadOnlyList<string> PreviousVersions, bool IsMalicious = false, SeverityLevel WorstSeverityOverall = SeverityLevel.Low)
+    DependencyKind Kind, IReadOnlyList<string> PreviousVersions, bool IsMalicious = false, SeverityLevel WorstSeverityOverall = SeverityLevel.Low,
+    IReadOnlyList<PackageLocation>? Locations = null)
 {
+    /// <summary>Every declaration of this version with its line, in file and line order. The lines are what a comment is anchored to.</summary>
+    public IReadOnlyList<PackageLocation> Declarations => Locations ?? [.. Files.Select(f => new PackageLocation(f, 0))];
+
     public IReadOnlyList<AdvisoryHit> IntroducedAdvisories => Advisories.Where(a => a.IsIntroduced).ToList();
     public IReadOnlyList<AdvisoryHit> ExistingAdvisories => Advisories.Where(a => !a.IsIntroduced).ToList();
 }
@@ -216,7 +223,8 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
             g.Refs.Select(r => r.File).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
             kind,
             status == PackageStatus.Introduced && prev is not null ? prev.Where(v => v != g.Version).ToList() : [],
-            malicious, ordered[0].Severity));
+            malicious, ordered[0].Severity,
+            g.Refs.Select(r => new PackageLocation(r.File, r.Line)).Distinct().OrderBy(l => l.File, StringComparer.Ordinal).ThenBy(l => l.Line).ToList()));
     }
 
     private static void AddIdentities(HashSet<string> set, AdvisoryRecord r)

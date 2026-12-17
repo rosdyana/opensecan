@@ -122,6 +122,7 @@ public sealed class ScanProcessor(
         // The built-in scanners run first, over the whole PR diff (also when the AI review is incremental, and over files the AI skips).
         // A scanner that fails or times out fails the scan: it is never ignored.
         var builtIn = await scannerRunner.RunAsync(repo, repo.Id, fetched, changes, ct);
+        await scans.SetWarningsAsync(scan.Id, builtIn.Warnings, ct);
 
         var globRx = O.Scan.EffectiveSkipGlobs.Select(SkipRules.ToRegex).ToList();
         List<ChangedFile> candidates = [];
@@ -215,7 +216,7 @@ public sealed class ScanProcessor(
         }
         rows.AddRange(BuiltInReconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, builtIn, view.ChangedPaths));
 
-        var gate = Gate.Result(rows, repo.Gate);
+        var gate = Gate.Result(rows, repo.Gate, repo.QualityGate);
         // Files the reviewer skipped after parsing count as skipped too: the next scan must not carry them over and lose them from the list.
         var outcomes = changes.Select(c => new ScanFile(c.Path, c.BaseBlob, c.SourceBlob,
             !aiOn || skippedNow.Contains(c.Path) ? FileOutcome.Skipped : plan.Carried.Contains(c) ? FileOutcome.Carried : FileOutcome.Reviewed)).ToList();

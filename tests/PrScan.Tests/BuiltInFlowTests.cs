@@ -30,11 +30,14 @@ public sealed class BuiltInFlowTests
 {
     private static readonly string[] AllScanners = ["code", "config", "secrets", "size"];
 
+    /// <summary>The dependency and quality scanners have their own test classes; the older flows keep them off so their expectations stay exact.</summary>
+    internal static readonly string[] NewOff = ["dependencies", "quality"];
+
     private static string App(int n) => $"using System;\n\nclass App\n{{\n    static void Main()\n    {{\n        Console.WriteLine(\"hi {n}\");\n    }}\n}}\n";
 
     /// <summary>A PR whose app.cs is harmless; baseFiles are in both branches, featureFiles are what the PR adds or changes.</summary>
     private static async Task<Harness> NewAsync(Dictionary<string, string?>? cfg = null, (string, string)[]? baseFiles = null, (string, string)[]? featureFiles = null,
-        Action<IServiceCollection>? configure = null, bool builtInOnly = false, string[]? disabled = null)
+        Action<IServiceCollection>? configure = null, bool builtInOnly = false, string[]? disabled = null, string[]? enable = null)
     {
         var h = await Harness.CreateAsync(cfg, standardRepo: false, configure: configure, builtIn: true);
         h.MainSha = h.Git.Commit("base", [("src/app.cs", App(1)), ("README.md", "# readme\n"), .. (baseFiles ?? []).Select(f => (f.Item1, (string?)f.Item2))]);
@@ -46,7 +49,7 @@ public sealed class BuiltInFlowTests
         var id = 20;
         foreach (var f in featureFiles ?? []) h.Ado.Changes["/" + f.Item1] = id++;
         h.Llm.Script = (_, _) => LlmReply.Submit("ok", []);
-        if (builtInOnly || disabled is not null) await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, builtInOnly, disabled ?? []);
+        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, builtInOnly, [.. disabled ?? [], .. NewOff.Except(enable ?? [])]);
         return h;
     }
 
@@ -337,7 +340,7 @@ public sealed class BuiltInFlowTests
         var ai = Assert.Single(await RowsAsync(h, "ai"));
         var calls = h.Llm.Calls;
 
-        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, true, []);
+        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, true, NewOff);
         Push(h, "built-in only", ("src/new.js", "const n = 1;\n"));
         var scan = await h.ScanAsync();
         Assert.Equal(calls, h.Llm.Calls);
@@ -346,7 +349,7 @@ public sealed class BuiltInFlowTests
         Assert.Equal((ai.Id, FindingState.Open), (kept.Id, kept.State));
         Assert.Contains((await h.Get<ScanStore>().FilesAsync(scan.Id)), f => f.Outcome == FileOutcome.Skipped);
 
-        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, []);
+        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, NewOff);
         Push(h, "ai again", ("src/new.js", "const n = 2;\n"));
         var back = await h.ScanAsync();
         Assert.Equal("full", back.ReviewKind);
@@ -363,7 +366,7 @@ public sealed class BuiltInFlowTests
         Assert.Equal("cs-sql-concat", code.RuleId);
         Assert.Single(await RowsAsync(h, "secrets"));
 
-        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, ["code"]);
+        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, ["code", .. NewOff]);
         var scan = await h.ScanAsync(rescan: true);
         Assert.Equal("failed", scan.Status); // the secret is still there
         var closed = Assert.Single(await RowsAsync(h, "code"));
@@ -666,7 +669,7 @@ public sealed class BuiltInFlowTests
         Assert.Contains(ran, h.Ado.Statuses.Last().Description, StringComparison.Ordinal);
 
         // The settings change, then the publishing of that scan runs again (as after a crash): it still names what ran then.
-        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, true, ["size"]);
+        await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, true, ["size", .. NewOff]);
         var repo = (await h.Get<RepoStore>().GetAsync(h.Ado.RepoId))!;
         var pr = (await h.Get<PrScan.Ado.IAdoClient>().GetPullRequestAsync(h.Ado.RepoId, stored.PrId, default))!;
         await h.Get<ScanPublisher>().PublishAsync(stored, repo, pr, default);

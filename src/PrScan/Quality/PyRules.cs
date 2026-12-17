@@ -155,11 +155,6 @@ internal sealed partial class PyRules
             else if (IsDef(li)) { CheckDef(li, isTest); }
             else if (w.SequenceEqual("import") || w.SequenceEqual("from")) { /* handled in CheckImports */ }
             if (!cli && w.SequenceEqual("print") && IsOp(f + 1, "(")) _c.Report(PyPrint, _l[li].Line, "print() looks like leftover debug output.");
-            if (w.SequenceEqual("breakpoint") && IsOp(f + 1, "(")) _c.Report(PyBreakpoint, _l[li].Line, "breakpoint() was left in the code.");
-            if ((w.SequenceEqual("pdb") || w.SequenceEqual("ipdb") || w.SequenceEqual("pudb")) && IsOp(f + 1, ".") && IsName(f + 2, "set_trace"))
-                _c.Report(PyBreakpoint, _l[li].Line, Safe.Name(w) + ".set_trace() was left in the code.");
-            if (w.SequenceEqual("import") && (IsName(f + 1, "pdb") || IsName(f + 1, "ipdb") || IsName(f + 1, "pudb")))
-                _c.Report(PyBreakpoint, _l[li].Line, "A debugger import was left in the code.");
         }
         CheckImports();
     }

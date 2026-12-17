@@ -25,8 +25,6 @@ public class QualityPythonRuleTests
         new("py.print", Py, "def main():\n    print(1)\nif __name__ == \"__main__\":\n    main()\n", false),
         new("py.print", PyTest, "print(1)\n", false),
         new("py.print", Py, "s = \"print(1)\"  # print(2)\n", false),
-        .. Q.Pair("py.breakpoint", Py, "def f():\n    breakpoint()\n", "def f():\n    pass\n"),
-        new("py.breakpoint", Py, "import pdb\npdb.set_trace()\n", true),
         .. Q.Pair("py.unused-import", Py, "import os\nimport sys\nprint(sys.argv)\n", "import os\nimport sys\nprint(os.name, sys.argv)\n"),
         new("py.unused-import", Py, "from a import b, c\nuse(b)\n", true),
         new("py.unused-import", Py, "import numpy as np\nfoo()\n", true),

@@ -196,7 +196,7 @@ public sealed class Harness : IAsyncDisposable
         await h.Get<RepoStore>().UpdateSettingsAsync(h.Ado.RepoId, true, null, "high", false);
         // The older tests are about the AI review and use code that the built-in rules would also flag, so they run with the
         // built-in scanners switched off; the built-in tests ask for them with builtIn: true.
-        if (!builtIn) await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, ["code", "config", "secrets", "size"]);
+        if (!builtIn) await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, h.Get<IEnumerable<IScanner>>().Select(x => x.Id));
         return h;
     }
 
