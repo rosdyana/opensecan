@@ -1,7 +1,24 @@
 # AI PR scanner for Azure DevOps Server: plan
 
-Internal tool. A PR is opened in Azure DevOps, Claude reviews it, the PR gets
+Internal tool. A PR is opened in Azure DevOps, built-in scanners and an AI model review it, the PR gets
 comments and a pass/fail status, and the full report opens in an internal web app.
+
+The scope of Milestone 1 is locked (2026-12-17). New ideas go to Milestone 4 or the ideas list.
+Technical details are in [DESIGN.md](DESIGN.md).
+
+## Build order
+
+| Stage | Content | Features | State |
+|---|---|---|---|
+| A | Scan engine: queue, Azure DevOps, Git, AI providers, comments, status | F1-F23, F30-F32, F54-F58 | In progress |
+| A2 | Built-in scanners, quality and slop rules, AI extras | F59-F76 | Next |
+| B | Sign-in, roles, web pages, IIS install | F24-F29, F33, F51-F53, F77-F79 | |
+| C | First run on the real server, in trial mode | Checklist below | |
+| M2 | MCP server and `/fix-pr` | F43-F50 | |
+| M3 | Azure DevOps extension | F34-F37 | |
+| M4 | Later | F38-F42 | |
+
+A feature is ticked only after its code is reviewed and its tests pass.
 
 ## Decisions
 
@@ -18,6 +35,11 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 | PR code | Read only, never built or executed | PR content is untrusted |
 | Certificates | Trusted through the Windows certificate store | No "accept any certificate" option |
 | Auto-fix | On the developer's PC, through MCP and Claude Code | Developer reviews and tests; the server needs no write access to code |
+| Built-in scanners | Our own, inside the app, run before the AI | Repeatable results that do not depend on AI |
+| Provider per repo | Foundry, Strata or no AI | Replaces a model comparison feature |
+| Spending | No budget feature | Not needed; per-scan limits (F13) stay as protection against runaway scans |
+| Waiving | Anyone who can close the comment in Azure DevOps | Chosen for convenience; the report shows who did it |
+| Versions | .NET 10 LTS (support ends 2028-11-14), stable packages only, pinned and audited | Safe, long-lived base |
 | Extension | Private `.vsix`, uploaded to our own server | No Marketplace publishing |
 
 ## Features
@@ -35,16 +57,17 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 
 **AI scan**
 - [ ] F8 Reviews changed code for bugs, security, performance and maintainability
-- [ ] F9 Claude can read related code through three tools: read file, search, list folder; all locked to the checkout
+- [ ] F9 The AI can read related code through three tools: read file, search, list folder; all locked to the scanned commit of that repo
 - [ ] F10 Each finding has severity, category, file, line, explanation and suggested fix
 - [ ] F11 Findings are validated against a fixed schema and the real diff
-- [ ] F12 Skips lockfiles, generated files and binaries; the report lists what was skipped
+- [ ] F12 The AI skips lock files, generated files and binaries; the report lists what was skipped (the dependency
+  scanner still reads lock files)
 - [ ] F13 Limits per scan: diff size, tokens, tool calls and time
 - [ ] F14 PR text and code are treated as data, so instructions hidden in them are not followed
 
 **Result in Azure DevOps**
 - [ ] F15 PR status: `pending`, `succeeded`, `failed` or `error`, linked to the report
-- [ ] F16 Configurable gate; default: any critical or high finding fails
+- [ ] F16 Configurable gate per repo; default: any critical or high finding fails, except quality findings (F75)
 - [ ] F17 Timeouts, oversized PRs and AI failures post `error`, never `succeeded`
 - [ ] F18 Inline comment on the exact changed line for each finding
 - [ ] F19 One summary comment: result, counts, report link
@@ -59,7 +82,11 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 - [ ] F26 Scan list, filtered by repo, status and date
 - [ ] F27 Re-scan button
 - [ ] F28 Microsoft Entra ID sign-in
-- [ ] F29 Health page: Azure DevOps, Foundry, Git and queue checks
+- [ ] F29 Health page: Azure DevOps, AI providers, Git, queue, and age of the vulnerability database
+- [ ] F77 Repo settings page: enable, AI provider or built-in only, gate level, scanners on/off, quality gate,
+  trial mode, draft PRs
+- [ ] F78 Report separates built-in and AI findings, and lists rejected, waived, fixed and report-only findings
+- [ ] F79 Light and dark mode, works under an IIS sub-path
 
 **Roles**
 - [ ] F51 Three roles, enforced on the server for every page and action
@@ -115,7 +142,7 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
 - [ ] F71 Trial mode per repo: scans and comments, but the status never fails
 
 **Operations**
-- [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to Claude
+- [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to any AI
 - [ ] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
 - [ ] F32 Interrupted scans are retried once on startup, then marked `error`
 - [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
@@ -144,6 +171,12 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - [ ] F41 Reply to a comment to ask the AI about a finding
 - [ ] F42 Email or Teams notification
 
+### Ideas, not planned yet
+- Licence check for libraries (the other half of what WhiteSource does)
+- Per-repo access, so a Viewer sees only some repos
+- More languages with full rule coverage
+- Adding an external rule engine such as Opengrep as one more scanner
+
 ## Not included
 - Full-repository scans, code coverage, repository-wide duplication metrics
 - Spending limits, work item checks, side-by-side model comparison
@@ -156,15 +189,14 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
   required once results are trusted.
 - Anyone who can comment can close a thread, so F22 also lets a PR author waive a finding.
   The report shows who closed it.
-
 - Finding text derives from PR content, which is untrusted. Developers should keep Claude Code's
   permission prompts on and review the diff before pushing.
-
 - Local models usually find less and report more false positives than Claude, and tool calling
   varies by model. Compare both on the same PRs before making a local-model status required.
+- Every Viewer can see reports, including code snippets, for all scanned repos.
+- Dependency results cover libraries declared in the repo, not what is installed on servers.
 - Waiving happens in Azure DevOps by closing the comment, so it follows Azure DevOps permissions,
   not the roles here.
-
 - Slop rules judge the code, not who wrote it. There is no reliable way to prove that code is AI-written, so
   the tool never claims that.
 - Code rules match patterns and do not follow data through the program. They are fast and repeatable but
@@ -180,6 +212,8 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 6. Foundry deployment name, and whether it is Hosted on Azure
 7. Strata: base URL, model name, context size, and that tool calling works
 8. Entra app registration with the three app roles, and HTTPS from the server to login.microsoftonline.com
+9. HTTPS from the server to osv-vulnerabilities.storage.googleapis.com; otherwise import the database from a file
+10. Foundry and Strata results on the same real PRs, before making the status required
 
 ## Prerequisites
 - .NET 10 Hosting Bundle and Git for Windows on the IIS server
@@ -188,6 +222,6 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - Azure DevOps and app servers trust each other's certificates
 
 ## Testing
-Simulated Azure DevOps and Foundry servers cover the full flow: new PR, re-scan, new push during a
+Simulated Azure DevOps, Foundry and OpenAI-compatible servers cover the full flow: new PR, re-scan, new push during a
 scan, fixed finding, closed thread, oversized PR, AI timeout, app restart and hostile PR content.
 The first live run is on the user's server.
