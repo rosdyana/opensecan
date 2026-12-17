@@ -8,7 +8,9 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 | Topic | Decision | Why |
 |---|---|---|
 | Host | ASP.NET Core 10 on Windows/IIS | Same setup as SatuVault |
-| AI | Claude on Microsoft Foundry, official C# SDK (`Anthropic.Foundry`) | No Docker, Node or Claude CLI on the server |
+| AI providers | Claude on Microsoft Foundry (official C# SDK), or any OpenAI-compatible endpoint such as the internal Strata server | Local LLM keeps code inside the network; no Docker, Node or Claude CLI on the server |
+| Sign-in | Microsoft Entra ID (OIDC), single tenant | Same as SatuVault |
+| Roles | Admin, Reviewer, Viewer | See Roles below |
 | Model | Setting; default `claude-opus-5-5` | Must match the Foundry deployment name |
 | Storage | SQLite | No database server to run |
 | Trigger | Service hook, with polling as fallback | Server may refuse webhooks to internal addresses |
@@ -56,8 +58,26 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 - [ ] F25 Report page: result, findings by severity, code snippets, skipped files, duration, token use
 - [ ] F26 Scan list, filtered by repo, status and date
 - [ ] F27 Re-scan button
-- [ ] F28 Windows sign-in
+- [ ] F28 Microsoft Entra ID sign-in
 - [ ] F29 Health page: Azure DevOps, Foundry, Git and queue checks
+
+**Roles**
+- [ ] F51 Three roles, enforced on the server for every page and action
+- [ ] F52 Roles come from Entra app roles, so access is managed in Entra; no role means no access
+- [ ] F53 Audit log: sign-ins, re-scans, settings changes
+
+| Action | Viewer | Reviewer | Admin |
+|---|---|---|---|
+| View scans and reports | yes | yes | yes |
+| Re-scan | | yes | yes |
+| Repos, gate, provider settings, health, audit log | | | yes |
+
+**AI providers**
+- [ ] F54 Provider interface with two implementations: Foundry and OpenAI-compatible (`/v1/chat/completions` with tool calls)
+- [ ] F55 Default provider, with an override per repo, so sensitive repos can stay on the local LLM
+- [ ] F56 No silent fallback between providers: a failed local scan posts `error` and never sends code to the cloud
+- [ ] F57 Per-provider context size, output limit and timeout; large PRs are reviewed in batches that fit
+- [ ] F58 The report shows which provider and model produced it
 
 **Operations**
 - [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to Claude
@@ -104,6 +124,11 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - Finding text derives from PR content, which is untrusted. Developers should keep Claude Code's
   permission prompts on and review the diff before pushing.
 
+- Local models usually find less and report more false positives than Claude, and tool calling
+  varies by model. Compare both on the same PRs before making a local-model status required.
+- Waiving happens in Azure DevOps by closing the comment, so it follows Azure DevOps permissions,
+  not the roles here.
+
 ## To verify on the real server
 1. Exact Azure DevOps Server version, and the REST API version it accepts (default setting 7.1)
 2. Service hook can reach the app's internal address; otherwise use polling
@@ -111,6 +136,8 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 4. PR tab extension point works on this version
 5. IIS server can reach the Foundry endpoint over HTTPS
 6. Foundry deployment name, and whether it is Hosted on Azure
+7. Strata: base URL, model name, context size, and that tool calling works
+8. Entra app registration with the three app roles, and HTTPS from the server to login.microsoftonline.com
 
 ## Prerequisites
 - .NET 10 Hosting Bundle and Git for Windows on the IIS server
