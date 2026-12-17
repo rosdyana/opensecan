@@ -378,11 +378,26 @@ public class IncrementalReviewTests : IAsyncLifetime
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [LlmReply.Finding("low", "src/app.cs", SqlLine, "Original title", "maintainability", explanation: "Original body.")]);
         await H.ScanAsync();
         await WaiveFirstThreadAsync();
-        H.Llm.Script = (req, _) => LlmReply.Submit("s", [LlmReply.Finding("critical", "src/app.cs", SqlLine, "Attacker words", "security", explanation: "Reused waiver.", knownId: FakeLlm.EarlierIds(req).Single())]);
+        H.Llm.Script = (req, _) => LlmReply.Submit("s", [LlmReply.Finding("low", "src/app.cs", SqlLine, "Attacker words", "security", explanation: "Reused waiver.", knownId: FakeLlm.EarlierIds(req).Single())]);
         var scan = await H.ScanAsync(rescan: true);
         var row = Assert.Single(await H.Findings());
         Assert.Equal(("Original title", "low", "maintainability", "Original body.", true), (row.Title, row.Severity, row.Category, row.Body, row.Waived));
         Assert.Equal("succeeded", scan.Status);
+    }
+
+    [Fact]
+    public async Task A_worse_finding_that_names_a_waived_id_is_a_new_finding_and_fails_the_pr()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [LlmReply.Finding("low", "src/app.cs", SqlLine, "Original title", "maintainability", explanation: "Original body.")]);
+        await H.ScanAsync();
+        await WaiveFirstThreadAsync();
+        H.Llm.Script = (req, _) => LlmReply.Submit("s", [LlmReply.Finding("critical", "src/app.cs", SqlLine, "SQL injection", "security", explanation: "Reused waiver.", knownId: FakeLlm.EarlierIds(req).Single())]);
+        var scan = await H.ScanAsync(rescan: true);
+        var rows = await H.Findings();
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, r => r.Waived && r.Title == "Original title");
+        Assert.Contains(rows, r => !r.Waived && r.Severity == "critical");
+        Assert.Equal("failed", scan.Status);
     }
 
     [Fact]
