@@ -11,6 +11,8 @@ public static class ReviewTools
 
     public const string SubmitChecksName = "submit_checks";
 
+    public const string SubmitVerificationName = "submit_verification";
+
     private static readonly LlmTool[] Research =
     [
         new("read_file", "Read a file of the scanned commit with line numbers (at most 400 lines per call).",
@@ -27,21 +29,42 @@ public static class ReviewTools
     public static readonly IReadOnlyList<LlmTool> CheckDefinitions =
         [.. Research, new(SubmitChecksName, "Submit your verdict for every earlier finding. Call this exactly once, when you are done.", CheckSchema, Strict: true)];
 
+    public static readonly IReadOnlyList<LlmTool> VerifyDefinitions =
+        [.. Research, new(SubmitVerificationName, "Submit your verdict for every finding. Call this exactly once, when you are done.", VerifySchema, Strict: true)];
+
+    private const string VerifySchema = """
+    {"type":"object","additionalProperties":false,"required":["results"],
+     "properties":{"results":{"type":"array","description":"Exactly one entry per finding id you were given","items":{"type":"object","additionalProperties":false,
+       "required":["id","verdict","reason","evidence_file","evidence_line"],
+       "properties":{"id":{"type":"integer"},
+         "verdict":{"type":"string","enum":["confirmed","rejected"],"description":"confirmed: you could not disprove it or you are unsure; rejected: you found concrete evidence that the problem cannot happen"},
+         "reason":{"type":"string","description":"One or two sentences that say why, at most 500 characters"},
+         "evidence_file":{"type":["string","null"],"description":"For rejected: repository-relative path of the code that shows the problem cannot happen. Otherwise null"},
+         "evidence_line":{"type":["integer","null"],"description":"For rejected: the line in that file. Otherwise null"}}}}}}
+    """;
+
     private const string SubmitSchema = """
-    {"type":"object","additionalProperties":false,"required":["summary","findings"],
+    {"type":"object","additionalProperties":false,"required":["what_changed","risky_areas","findings"],
      "properties":{
-       "summary":{"type":"string","description":"Two to five sentences about this part of the change."},
+       "what_changed":{"type":"array","description":"Two to five short bullets about what this part of the change does, at most 300 characters each. Each names the changed file it is mostly about.",
+         "items":{"type":"object","additionalProperties":false,"required":["file","text"],
+           "properties":{"file":{"type":"string","description":"Repository-relative path of a changed file in this part"},"text":{"type":"string"}}}},
+       "risky_areas":{"type":"array","description":"Zero to five places where a mistake would be costly or hard to notice: the file and why, at most 300 characters. Empty when nothing stands out.",
+         "items":{"type":"object","additionalProperties":false,"required":["file","why"],
+           "properties":{"file":{"type":"string","description":"Repository-relative path of a changed file in this part"},"why":{"type":"string"}}}},
        "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
-         "required":["severity","category","file","line","title","explanation","suggestion","known_id"],
+         "required":["severity","category","file","line","title","explanation","suggestion","known_id","duplicate_of_file","duplicate_of_line"],
          "properties":{
            "severity":{"type":"string","enum":["critical","high","medium","low"]},
-           "category":{"type":"string","enum":["bug","security","performance","maintainability"]},
+           "category":{"type":"string","enum":["bug","security","performance","maintainability","quality"]},
            "file":{"type":"string","description":"Repository-relative path of a changed file"},
            "line":{"type":"integer","description":"Line number on the new side of the diff"},
            "title":{"type":"string","description":"At most 120 characters"},
            "explanation":{"type":"string","description":"What is wrong and why, at most 4000 characters"},
            "suggestion":{"type":["string","null"],"description":"A concrete fix, or null"},
-           "known_id":{"type":["integer","null"],"description":"The id of the listed earlier finding when this is the same problem, otherwise null"}}}}}}
+           "known_id":{"type":["integer","null"],"description":"The id of the listed earlier finding when this is the same problem, otherwise null"},
+           "duplicate_of_file":{"type":["string","null"],"description":"Quality findings about duplicated code only: repository-relative path of the existing helper. Otherwise null"},
+           "duplicate_of_line":{"type":["integer","null"],"description":"Quality findings about duplicated code only: the line of the existing helper. Otherwise null"}}}}}}
     """;
 
     private const string CheckSchema = """

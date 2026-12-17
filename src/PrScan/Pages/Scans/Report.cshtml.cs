@@ -9,14 +9,15 @@ using PrScan.Scanning;
 
 namespace PrScan.Pages.Scans;
 
-/// <summary>A finding as one scan saw it. StateInScan is "open" or "fixed".</summary>
+/// <summary>A finding as one scan saw it. StateInScan is "open", "fixed" or "rejected" (by the second check).</summary>
 public sealed record FindingView(FindingRow F, string StateInScan)
 {
     public bool IsFixed => StateInScan == FindingState.Fixed;
-    public bool IsWaived => !IsFixed && F.Waived;
+    public bool IsRejected => StateInScan == FindingState.Rejected;
+    public bool IsWaived => !IsFixed && !IsRejected && F.Waived;
     /// <summary>A problem that was already there before the PR: listed, but never counted as open and never part of the gate.</summary>
-    public bool IsReportOnly => !IsFixed && !F.Waived && F.Existing;
-    public bool IsOpen => !IsFixed && !F.Waived && !F.Existing;
+    public bool IsReportOnly => !IsFixed && !IsRejected && !F.Waived && F.Existing;
+    public bool IsOpen => !IsFixed && !IsRejected && !F.Waived && !F.Existing;
 }
 
 /// <summary>
@@ -25,7 +26,7 @@ public sealed record FindingView(FindingRow F, string StateInScan)
 /// </summary>
 public sealed record ReportFilter(string? Severity, string? Category, string Show, string Q, string? Source = null)
 {
-    public static readonly string[] Shows = ["all", "open", "report-only", "waived", "fixed"];
+    public static readonly string[] Shows = ["all", "open", "report-only", "waived", "fixed", "rejected"];
 
     /// <summary>Source values the filter understands besides the id of one built-in check: "ai" and "builtin" (all built-in checks).</summary>
     public const string AiSource = "ai", BuiltInSource = "builtin";
@@ -42,7 +43,7 @@ public sealed record ReportFilter(string? Severity, string? Category, string Sho
         && (Category is null || v.F.Category == Category)
         && (Q.Length == 0 || v.F.File.Contains(Q, StringComparison.OrdinalIgnoreCase) || v.F.Title.Contains(Q, StringComparison.OrdinalIgnoreCase))
         && (Source is null || (Source == BuiltInSource ? v.F.IsBuiltIn : v.F.Source == Source))
-        && (Show == "all" || (Show == "open" && v.IsOpen) || (Show == "report-only" && v.IsReportOnly) || (Show == "waived" && v.IsWaived) || (Show == "fixed" && v.IsFixed));
+        && (Show == "all" || (Show == "open" && v.IsOpen) || (Show == "report-only" && v.IsReportOnly) || (Show == "waived" && v.IsWaived) || (Show == "fixed" && v.IsFixed) || (Show == "rejected" && v.IsRejected));
 }
 
 [Authorize(Policy = Roles.ViewPolicy)]
@@ -63,6 +64,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
     /// <summary>Open quality findings that got no comment because of the limit per PR (only known once the scan was published).</summary>
     public HashSet<long> NoComment { get; private set; } = [];
     public List<FindingView> Fixed { get; private set; } = [];
+    public List<FindingView> Rejected { get; private set; } = [];
     public int Hidden { get; private set; }
     public int TotalFindings { get; private set; }
     public List<SkippedFile> Skipped { get; private set; } = [];
@@ -96,6 +98,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         ReportOnly = shown.Where(v => v.IsReportOnly).ToList();
         Waived = shown.Where(v => v.IsWaived).ToList();
         Fixed = shown.Where(v => v.IsFixed).ToList();
+        Rejected = shown.Where(v => v.IsRejected).ToList();
         Skipped = await scans.SkippedAsync(id, ct);
         return Page();
     }
@@ -118,6 +121,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         {
             ScanStatus.Queued => "Waiting in the queue.",
             ScanStatus.Running => "The scan is running.",
+            ScanStatus.Failed when scan.Trial => $"Failed (trial): {gating} open finding(s) at {gate} or above (gate level: {gate}). Trial mode was on, so the status posted to the PR was succeeded and the PR was not blocked." + extra,
             ScanStatus.Failed => $"Failed: {gating} open finding(s) at {gate} or above (gate level: {gate})." + extra,
             ScanStatus.Succeeded => $"Passed: no open finding at {gate} or above (gate level: {gate})." + extra,
             ScanStatus.Error => "The scan did not finish, so the PR status is error. The PR is never passed on an error.",

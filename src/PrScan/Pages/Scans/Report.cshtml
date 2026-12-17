@@ -18,6 +18,7 @@
             @if (v.IsReportOnly) { <span> · report only: already there before this pull request</span> }
             @if (Model.NoComment.Contains(f.Id)) { <span> · no comment in Azure DevOps: quality comment limit reached</span> }
             @if (v.IsWaived) { <span> · waived by @(f.WaivedBy ?? "unknown")</span> }
+            @if (v.IsRejected) { <span> · rejected by the second check</span> }
             @if (v.IsFixed) { <span> · fixed@(f.FixedCommit is { Length: > 0 } c ? " in " + Fmt.ShortSha(c) : "")</span> }
           </p>
           @if (f.LineText.Length > 0)
@@ -44,7 +45,7 @@
 
 <section aria-labelledby="result">
   <h2 id="result">Result</h2>
-  <p><span class="status s-@s.Status">@s.Status</span> @Model.GateReason</p>
+  <p><span class="status s-@s.Status">@s.Status@(s.Trial && s.Status == "failed" ? " (trial)" : "")</span> @Model.GateReason</p>
   @if (!string.IsNullOrEmpty(s.Error))
   {
     <p class="label">Error</p>
@@ -126,7 +127,7 @@
   {
     <p class="notice">Showing the first @ReportModel.MaxShown findings; @Model.Hidden more match. Narrow the filter.</p>
   }
-  @if (Model.Open.Count + Model.ReportOnly.Count + Model.Waived.Count + Model.Fixed.Count == 0)
+  @if (Model.Open.Count + Model.ReportOnly.Count + Model.Waived.Count + Model.Fixed.Count + Model.Rejected.Count == 0)
   {
     <p>No findings match.</p>
   }
@@ -169,6 +170,12 @@
     <h3>Fixed (@Model.Fixed.Count)</h3>
     @foreach (var v in Model.Fixed) { Finding(v); }
   }
+  @if (Model.Rejected.Count > 0)
+  {
+    <h3>Rejected by the second check (@Model.Rejected.Count)</h3>
+    <p class="muted">A separate model session tried to disprove these critical and high findings. They have no comment and do not count in the gate. The check can be wrong, so read the reasons.</p>
+    @foreach (var v in Model.Rejected) { Finding(v); }
+  }
 </section>
 
 <section aria-labelledby="skipped">
@@ -208,6 +215,7 @@
     <dt>Checks that ran</dt><dd>@(s.Checks ?? "n/a")</dd>
     <dt>Review</dt><dd>@(s.ReviewKind ?? "n/a")@(string.IsNullOrEmpty(s.ReviewNote) ? "" : " - " + s.ReviewNote)</dd>
     <dt>Provider and model</dt><dd>@(s.Provider ?? "n/a") / @(s.Model ?? "n/a")</dd>
+    @if (s.Trial) { <dt>Trial mode</dt><dd>on: the status posted to the PR never fails</dd> }
     <dt>Trigger</dt><dd>@s.Trigger@(s.RequestedBy is null ? "" : " by " + s.RequestedBy)</dd>
     <dt>Queued (UTC)</dt><dd><time datetime="@Fmt.Iso(s.QueuedAt)">@Fmt.Time(s.QueuedAt)</time></dd>
     <dt>Started (UTC)</dt><dd>@Fmt.Time(s.StartedAt)</dd>

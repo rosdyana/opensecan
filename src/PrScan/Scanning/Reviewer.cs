@@ -28,7 +28,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
 
         var total = kept.Sum(Batcher.Estimate);
         if (total > scan.MaxDiffTokens) throw new ScanFailedException("PR too large");
-        if (kept.Count == 0) return new ReviewResult("", [], skipped);
+        if (kept.Count == 0) return new ReviewResult([], [], [], skipped);
 
         var limits = input.Provider.Limits;
         var fixedCost = Batcher.Estimate(Prompts.System()) + 1500
@@ -48,9 +48,9 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
         ct.ThrowIfCancellationRequested();
 
         var results = tasks.Select(t => t.Result).ToList();
-        var summary = string.Join("\n\n", results.Select(r => r.Summary).Where(s => s.Length > 0));
-        if (summary.Length > SubmissionValidator.MaxSummary) summary = summary[..SubmissionValidator.MaxSummary];
-        return new ReviewResult(summary, MergeNearIdentical(results.SelectMany(r => r.Findings)), skipped);
+        // Parts are in file order; PrSummary merges and caps the entries, so no extra model call is needed.
+        return new ReviewResult([.. results.SelectMany(r => r.Changes)], [.. results.SelectMany(r => r.Risks)],
+            MergeNearIdentical(results.SelectMany(r => r.Findings)), skipped);
     }
 
     private async Task<Submission> RunPartAsync(ReviewInput input, Batch part, int index, int count, LlmLimits limits, CancellationTokenSource cancelSiblings)
@@ -59,7 +59,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
         {
             var ct = cancelSiblings.Token;
             var id = Prompts.NewDelimiterId();
-            var paths = part.Files.Select(f => f.Path).ToHashSet();
+            var paths = part.Files.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToList();
             var earlier = input.Earlier.Where(e => paths.Contains(e.File)).ToList();
             var user = Prompts.User(id, input.Title, input.Description, index, count, part.Files.Select(DiffParser.Render), earlier,
                 input.BuiltIn?.Where(b => paths.Contains(b.File)).ToList());
@@ -67,10 +67,10 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             var known = earlier.Where(e => !e.Waived).Take(Prompts.MaxListed).Concat(earlier.Where(e => e.Waived).Take(Prompts.MaxListed))
                 .ToDictionary(e => e.Id, e => e.File);
             var session = input.Provider.Start(Prompts.System(), ReviewTools.Definitions);
-            var result = await ToolLoop.RunAsync(new LoopSpec<Submission>(session, user, ReviewTools.SubmitName, json => SubmissionValidator.Validate(json, known),
+            var result = await ToolLoop.RunAsync(new LoopSpec<Submission>(session, user, ReviewTools.SubmitName, json => SubmissionValidator.Validate(json, known, paths),
                 input.Reader, input.Budget, limits), ct);
             log.LogDebug("review part {Index}/{Count} done", index, count);
-            return Redacted(result);
+            return Redacted(await AiQualityGuard.ApplyAsync(result, part.Files, input.Reader, ct));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -81,7 +81,8 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
     }
 
     /// <summary>What the model wrote is redacted before it is stored or posted: it may repeat something it saw in a tool result.</summary>
-    private static Submission Redacted(Submission s) => new(SecretRedactor.Redact(s.Summary),
+    private static Submission Redacted(Submission s) => new(
+        [.. s.Changes.Select(e => e with { Text = SecretRedactor.Redact(e.Text) })], [.. s.Risks.Select(e => e with { Text = SecretRedactor.Redact(e.Text) })],
         [.. s.Findings.Select(f => f with { Title = SecretRedactor.Redact(f.Title), Explanation = SecretRedactor.Redact(f.Explanation), Suggestion = f.Suggestion is null ? null : SecretRedactor.Redact(f.Suggestion) })]);
 
     /// <summary>

@@ -239,6 +239,28 @@ A failed verification keeps the finding as confirmed. Built-in findings skip thi
 - CVSS v4 scores are not calculated; the severity word of the database is used, else `medium`, marked as assumed.
 - Measured with the real data: npm (233,795 records) and PyPI (26,648) import in about 10 s together.
 
+### Wiring decisions (dependency and quality scanners)
+- The dependency scanner runs only when the PR changes a manifest or lock file. It compares the merge base with the
+  source commit. Packages that were already vulnerable are report-only, at most 50 listed, and the rest are counted.
+- A missing vulnerability database does not fail the scan. It gives a warning in the comment and the report, and the
+  open findings of that ecosystem stay open.
+- One predicate, `Gate.Counts`, decides what can fail a PR. Every page, comment and status text uses it.
+- Quality comments are capped per PR over all sources. A finding that has a thread keeps it, so the cap never closes
+  or re-creates a comment.
+- Debugger statements belong to the code rules only. Switching off the `code` scanner switches them off too.
+
+### AI extras decisions
+- **Second check.** It runs on new critical and high AI findings only, and tries to disprove them. A rejection needs a
+  file and line that exist in the commit. A missing, invalid or failed answer leaves the finding confirmed. Rejected
+  findings get no comment and do not gate, and the comment and report always say how many there are. Code in the PR can
+  try to talk the model into a rejection; built-in findings are not affected because they are never sent to this check.
+- **Summary.** Entries are stored per file, so an incremental scan refreshes only the files it reviewed. Parts are merged
+  by code, without another model call.
+- **AI quality findings** are at most medium, only on added lines, at most 5 per part. A claim of duplicated code must
+  name a helper that exists.
+- **Trial mode.** The value is stored with the scan. A changed setting takes effect at the next scan. The stored result
+  is the real one; only the posted status is always succeeded. A scan that breaks still posts error.
+
 ## Quality and slop rules (stage A2)
 - Categories gain `quality`. Built-in quality and slop findings are `low` or `medium`. The gate ignores the category
   unless the repo enables "quality can fail the PR".

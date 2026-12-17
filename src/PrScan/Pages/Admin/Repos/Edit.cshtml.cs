@@ -21,6 +21,7 @@ public sealed class RepoSettings
     public string? Provider { get; set; }
     public string Gate { get; set; } = "high";
     public bool ScanDrafts { get; set; }
+    public bool Trial { get; set; }
     /// <summary>True: the AI reviews the PR. False: built-in checks only. Null (not posted) keeps the current value.</summary>
     public bool? AiReview { get; set; }
     /// <summary>F75: quality findings may fail a PR. Null (not posted) keeps the current value.</summary>
@@ -31,7 +32,7 @@ public sealed class RepoSettings
     public static RepoSettings From(RepoRow r, IEnumerable<string> scannerIds)
     {
         var off = r.DisabledScannerSet;
-        return new() { Enabled = r.Enabled, Provider = r.Provider, Gate = r.Gate, ScanDrafts = r.ScanDrafts, AiReview = !r.BuiltInOnly, QualityGate = r.QualityGate,
+        return new() { Enabled = r.Enabled, Provider = r.Provider, Gate = r.Gate, ScanDrafts = r.ScanDrafts, Trial = r.Trial, AiReview = !r.BuiltInOnly, QualityGate = r.QualityGate,
             Scanners = scannerIds.ToDictionary(id => id, id => !off.Contains(id), StringComparer.Ordinal) };
     }
 
@@ -40,7 +41,7 @@ public sealed class RepoSettings
     {
         var scanners = new Dictionary<string, bool>(current.Scanners, StringComparer.Ordinal);
         foreach (var (k, v) in Scanners) scanners[k] = v;
-        return new() { Enabled = Enabled, Provider = Provider, Gate = Gate, ScanDrafts = ScanDrafts, AiReview = AiReview ?? current.AiReview, QualityGate = QualityGate ?? current.QualityGate, Scanners = scanners };
+        return new() { Enabled = Enabled, Provider = Provider, Gate = Gate, ScanDrafts = ScanDrafts, Trial = Trial, AiReview = AiReview ?? current.AiReview, QualityGate = QualityGate ?? current.QualityGate, Scanners = scanners };
     }
 
     /// <summary>Changed settings as name to (old, new). Never contains secrets: settings are plain switches and names.</summary>
@@ -53,6 +54,7 @@ public sealed class RepoSettings
         Add("provider", old.Provider ?? "default", Provider ?? "default");
         Add("gate", old.Gate, Gate);
         Add("scanDrafts", B(old.ScanDrafts), B(ScanDrafts));
+        Add("trial", B(old.Trial), B(Trial));
         Add("aiReview", B(old.AiReview), B(AiReview));
         Add("qualityGate", B(old.QualityGate), B(QualityGate));
         foreach (var id in Scanners.Keys.Order(StringComparer.Ordinal))
@@ -96,6 +98,12 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
         // The form never carries more than these fields, and each is checked against the configured lists.
         var ids = ScannerChoices.Select(x => x.Id).ToList();
         Errors = Settings.Validate(ProviderNames, ids);
+        // A value that is not a switch ("maybe") would otherwise be read as off.
+        if (ModelState.TryGetValue("Settings.Trial", out var trial) && trial.Errors.Count > 0)
+        {
+            Errors.Add("Trial mode must be on or off.");
+            ModelState.Remove("Settings.Trial"); // the checkbox cannot be drawn from a value that is not a switch
+        }
         if (Errors.Count > 0) { Response.StatusCode = StatusCodes.Status400BadRequest; return Page(); }
 
         var old = RepoSettings.From(Repo, ids);
@@ -109,6 +117,7 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
         var disabled = Repo.DisabledScannerSet.Where(x => !ids.Contains(x)).Concat(ids.Where(x => !Settings.Scanners[x]));
         await repos.SetBuiltInAsync(id, !(Settings.AiReview ?? true), disabled, ct);
         await repos.SetQualityGateAsync(id, Settings.QualityGate ?? false, ct);
+        await repos.SetTrialAsync(id, Settings.Trial, ct);
         var detail = JsonSerializer.Serialize(new
         {
             repo = Repo.Project + "/" + Repo.Name,

@@ -82,10 +82,10 @@ A feature is ticked only after its code is reviewed and its tests pass.
 - [x] F26 Scan list, filtered by repo, status and date
 - [x] F27 Re-scan button
 - [x] F28 Microsoft Entra ID sign-in
-- [ ] F29 Health page: Azure DevOps, AI providers, Git, queue, and age of the vulnerability database
-- [ ] F77 Repo settings page: enable, AI provider or built-in only, gate level, scanners on/off, quality gate,
+- [x] F29 Health page: Azure DevOps, AI providers, Git, queue, and age of the vulnerability database
+- [x] F77 Repo settings page: enable, AI provider or built-in only, gate level, scanners on/off, quality gate,
   trial mode, draft PRs
-- [ ] F78 Report separates built-in and AI findings, and lists rejected, waived, fixed and report-only findings
+- [x] F78 Report separates built-in and AI findings, and lists rejected, waived, fixed and report-only findings
 - [ ] F79 Light and dark mode, works under an IIS sub-path
 
 **Roles**
@@ -111,9 +111,9 @@ Run first, inside the app, with repeatable results. Nothing is sent anywhere.
 - [x] F59 Scanner interface, so more scanners can be added; each can be switched on or off per repo
 - [x] F60 Secrets: passwords, tokens, API keys, private keys, connection strings. Values are masked in comments
   and reports, and redacted from everything sent to the AI
-- [ ] F61 Vulnerable dependencies, like WhiteSource/Mend: package, version, CVE, severity, fixed version. Reads
+- [x] F61 Vulnerable dependencies, like WhiteSource/Mend: package, version, CVE, severity, fixed version. Reads
   NuGet, npm, PyPI, Maven and Go manifests and lock files, including transitive packages when a lock file exists
-- [ ] F62 Local copy of the OSV vulnerability database, refreshed daily, or imported from a file if the server
+- [x] F62 Local copy of the OSV vulnerability database, refreshed daily, or imported from a file if the server
   has no internet access. The report shows its age
 - [x] F63 Code rules: SQL built by string joining, disabled TLS checks, weak crypto, unsafe deserialization,
   command execution, empty catch blocks, debug leftovers, merge conflict markers
@@ -125,19 +125,19 @@ Run first, inside the app, with repeatable results. Nothing is sent anywhere.
 
 **Code quality and AI slop**
 Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
-- [ ] F72 Built-in quality rules: unused code left behind, swallowed errors, `any`/`@ts-ignore`/`eslint-disable`
+- [x] F72 Built-in quality rules: unused code left behind, swallowed errors, `any`/`@ts-ignore`/`eslint-disable`
   and `#pragma warning disable` without a reason, un-awaited promises and `async void`, blocking on async code,
   mutable default arguments, bare `except`, magic numbers, skipped or focused tests
-- [ ] F73 Built-in slop rules: leftover chat text, "rest of the code here" and "in a real implementation"
+- [x] F73 Built-in slop rules: leftover chat text, "rest of the code here" and "in a real implementation"
   placeholders, stub functions, comments that only repeat the code, tests that assert nothing
-- [ ] F74 AI quality review: needless abstraction or wrappers, code that duplicates a helper already in the repo,
+- [x] F74 AI quality review: needless abstraction or wrappers, code that duplicates a helper already in the repo,
   pointless null checks and try/catch, dead options, style that differs from the surrounding code
-- [ ] F75 Quality findings never fail a PR by default; a repo can opt in
-- [ ] F76 At most 10 quality comments per PR, most important first; the rest appear only in the report
+- [x] F75 Quality findings never fail a PR by default; a repo can opt in
+- [x] F76 At most 10 quality comments per PR, most important first; the rest appear only in the report
 
 **Smart scan**
 - [x] F80 Large PRs are split into parts and reviewed in parallel, with a configurable limit per provider
-- [ ] F81 Lock files of any size: read as data in a stream, old and new package lists compared, changed packages
+- [x] F81 Lock files of any size: read as data in a stream, old and new package lists compared, changed packages
   checked in parallel against the local vulnerability database. No AI
 - [x] F82 After a new push, only files changed since the last scan are reviewed again; results for unchanged files
   are kept. A manual re-scan, or a changed target, provider, model or rule set, reviews everything
@@ -147,10 +147,10 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
   present, the bot reopens it once and replies with the reason
 
 **AI extras**
-- [ ] F69 Second AI check of each critical or high AI finding before it can fail the PR; rejected ones are
+- [x] F69 Second AI check of each critical or high AI finding before it can fail the PR; rejected ones are
   listed in the report
-- [ ] F70 PR summary: what changed and which areas are risky, in the summary comment
-- [ ] F71 Trial mode per repo: scans and comments, but the status never fails
+- [x] F70 PR summary: what changed and which areas are risky, in the summary comment
+- [x] F71 Trial mode per repo: scans and comments, but the status never fails
 
 **Operations**
 - [x] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to any AI

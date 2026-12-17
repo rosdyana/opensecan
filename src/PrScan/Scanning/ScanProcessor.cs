@@ -11,7 +11,7 @@ namespace PrScan.Scanning;
 /// <summary>Runs one scan from start to finish. Every failure path ends in status error; only the publisher posts succeeded.</summary>
 public sealed class ScanProcessor(
     ScanStore scans, RepoStore repos, FindingStore findings, IAdoClient ado, GitService git, IProviderRegistry providers,
-    Reviewer reviewer, EarlierChecker checker, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
+    Reviewer reviewer, EarlierChecker checker, FindingVerifier verifier, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
     TimeProvider time, ILogger<ScanProcessor> log)
 {
     /// <summary>How often a running scan checks whether a newer push superseded it.</summary>
@@ -96,7 +96,8 @@ public sealed class ScanProcessor(
         var aiOn = !repo.BuiltInOnly;
         var what = scannerRunner.WhatRan(repo);
         await scans.SetChecksAsync(scan.Id, what, ct);
-        scan = scan with { Checks = what };
+        await scans.SetTrialAsync(scan.Id, repo.Trial, ct);
+        scan = scan with { Checks = what, Trial = repo.Trial };
         ILlmProvider? provider = null;
         if (aiOn)
         {
@@ -167,10 +168,12 @@ public sealed class ScanProcessor(
             .Select(b => new BuiltInNote(b.Finding.File, b.Finding.Line, b.Finding.Severity, b.Finding.Title)).ToList();
 
         var budget = new ScanBudget(O.Scan);
-        ReviewResult review = new("", [], []);
+        ReviewResult review = new([], [], [], []);
         Dictionary<long, CheckVerdict> verdicts = [];
         HashSet<long> changedSince = [];
         HashSet<string> skippedNow = new(StringComparer.Ordinal);
+        List<FindingRow> rows = [];
+        var verifyNote = "";
         if (aiOn)
         {
             var allPaths = changes.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
@@ -195,24 +198,25 @@ public sealed class ScanProcessor(
             // Not reviewed after all: skipped by the reviewer, or never parsed under its own name (git quotes unusual names in a diff).
             var parsed = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
             skippedNow = review.Skipped.Select(s => s.Path).Concat(plan.ToReview.Where(c => !parsed.Contains(c.Path)).Select(c => c.Path)).ToHashSet(StringComparer.Ordinal);
+
+            // The stored line text of an AI finding is the diff line: secrets in it are replaced before anything is stored.
+            var anchored = Anchoring.Anchor(review.Findings, files).Select(a => a with { LineText = SecretRedactor.RedactLine(a.LineText, int.MaxValue) }).ToList();
+            // Reconciling and the second check of new critical and high findings, before the PR is re-read, so a push during it ends as outdated.
+            var reconciled = await verifier.ReconcileAsync(new AiReconcileInput(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlierAi, anchored, verdicts, changedSince,
+                new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)), files,
+                plan.Carried.Select(c => c.Path).ToHashSet(StringComparer.Ordinal), provider!, budget), ct);
+            rows = reconciled.Rows;
+            verifyNote = reconciled.Note;
         }
 
         // A push during the scan makes this result stale: post nothing.
         var again = await ado.GetPullRequestAsync(repo.Id, pr.PullRequestId, ct);
         if (again is null || !scan.Matches(again) || again.Status != "active") throw new OutdatedCommitException();
 
-        List<FindingRow> rows;
-        if (aiOn)
+        if (!aiOn)
         {
-            // The stored line text of an AI finding is the diff line: secrets in it are replaced before anything is stored.
-            var anchored = Anchoring.Anchor(review.Findings, files).Select(a => a with { LineText = SecretRedactor.RedactLine(a.LineText, int.MaxValue) }).ToList();
-            rows = Reconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlierAi, anchored, verdicts, changedSince,
-                new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)));
-        }
-        else
-        {
-            // Built-in only: the AI findings stay open exactly as they are (and stay linked to this scan, so retention keeps them).
-            rows = [.. earlierAi.Where(e => e.State == FindingState.Open).Select(e => e with { LastScanId = scan.Id })];
+            // Built-in only: the AI findings stay as they are (and stay linked to this scan, so retention keeps them).
+            rows = [.. earlierAi.Where(e => e.State is FindingState.Open or FindingState.Rejected).Select(e => e with { LastScanId = scan.Id })];
         }
         rows.AddRange(BuiltInReconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, builtIn, view.ChangedPaths));
 
@@ -221,10 +225,15 @@ public sealed class ScanProcessor(
         var outcomes = changes.Select(c => new ScanFile(c.Path, c.BaseBlob, c.SourceBlob,
             !aiOn || skippedNow.Contains(c.Path) ? FileOutcome.Skipped : plan.Carried.Contains(c) ? FileOutcome.Carried : FileOutcome.Reviewed)).ToList();
         string note, summary;
+        List<SummaryItem>? summaryItems = null;
         if (aiOn)
         {
             note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
-            summary = review.Summary.Length > 0 ? review.Summary
+            if (verifyNote.Length > 0) note += " " + verifyNote;
+            summaryItems = await BuildSummaryItemsAsync(scan, plan, review, outcomes, ct);
+            var reviewedAny = files.Any(f => !skippedNow.Contains(f.Path));
+            summary = PrSummary.Render(summaryItems) is { Length: > 0 } text ? text
+                : reviewedAny ? "The review gave no summary of this change."
                 : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";
         }
         else
@@ -236,7 +245,7 @@ public sealed class ScanProcessor(
         }
         List<SkippedFile> skippedList = [.. review.Skipped.Select(s => new SkippedFile(s.Path, s.Reason)), .. builtIn.Skipped.Select(s => new SkippedFile(s.Path, s.Reason))];
         var saved = await scans.SaveResultAsync(scan.Id, gate, summary, gate, budget.InputTokens, budget.OutputTokens, budget.ToolCalls,
-            rows, skippedList, new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes), ct);
+            rows, skippedList, new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes, summaryItems), ct);
         if (!saved) return; // superseded while reviewing
 
         var fresh2 = (await scans.GetAsync(scan.Id, ct))!;
@@ -287,6 +296,16 @@ public sealed class ScanProcessor(
             if (changed || e.ThreadStatus is "closed" or "fixed") toCheck.Add(e);
         }
         return (toCheck, changedSince, changedFiles.Order(StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>The summary of the whole PR: entries of files that were not reviewed again come from the earlier scan, the rest from this review.</summary>
+    private async Task<List<SummaryItem>> BuildSummaryItemsAsync(ScanRow scan, ReviewPlan plan, ReviewResult review, IReadOnlyList<ScanFile> outcomes, CancellationToken ct)
+    {
+        IReadOnlyList<SummaryItem> earlier = [];
+        if (plan.Kind == ReviewPlan.Incremental && await scans.PreviousFinishedAsync(scan.RepoId, scan.PrId, scan.Id, ct) is { } prev)
+            earlier = await scans.SummaryItemsAsync(prev.Id, ct);
+        var carried = outcomes.Where(o => o.Outcome == FileOutcome.Carried).Select(o => o.Path).ToHashSet(StringComparer.Ordinal);
+        return PrSummary.Combine(earlier, carried, review);
     }
 
     /// <summary>Re-posts results that were saved but never fully published (restart recovery). No AI is called.</summary>

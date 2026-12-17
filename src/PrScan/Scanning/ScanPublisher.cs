@@ -44,17 +44,26 @@ public sealed class ScanPublisher(
         // The final status comes last: nothing above can leave a "succeeded" behind a failed publish.
         var status = failed ? ScanStatus.Failed : ScanStatus.Succeeded;
         await scans.SetGateAsync(scan.Id, status, status, ct);
-        await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed, scan.Checks ?? runner.WhatRan(repo), repo.QualityGate), iteration, ct);
+        if (scan.Trial)
+            // The stored result stays the real one; only the status the PR sees is always succeeded. The value that counts is the one the scan ran with.
+            await PostStatusAsync(scan, repo, pr, ScanStatus.Succeeded, DescribeTrial(rows, repo.Gate, failed, repo.QualityGate), iteration, ct, stored: status);
+        else
+            await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed, scan.Checks ?? runner.WhatRan(repo), repo.QualityGate), iteration, ct);
         await scans.SetPublishedAsync(scan.Id, ct);
     }
 
     /// <summary>Posts the status for a stored result; shared with the gate refresh that runs without the AI.</summary>
-    public async Task PostStatusAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, string state, string description, int? iteration, CancellationToken ct)
+    // stored: what is remembered as the last result when it differs from the status that was posted (trial mode), so the gate refresh compares like with like.
+    public async Task PostStatusAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, string state, string description, int? iteration, CancellationToken ct, string? stored = null)
     {
         await ado.SetStatusAsync(repo.Id, pr.PullRequestId, state, Trim(description, 250), ReportUrl(scan.Id), iteration, ct);
         var ps = await scans.GetPrStateAsync(repo.Id, pr.PullRequestId, ct);
-        await scans.SavePrStateAsync(ps with { LastStatus = state, LastStatusCommit = scan.SourceCommit }, ct);
+        await scans.SavePrStateAsync(ps with { LastStatus = stored ?? state, LastStatusCommit = scan.SourceCommit }, ct);
     }
+
+    /// <summary>The status text in trial mode: n counts the findings that gate, the same way the gate counts them.</summary>
+    public static string DescribeTrial(IReadOnlyList<FindingRow> rows, string gate, bool failed, bool qualityGate = false) =>
+        failed ? $"Trial: would have failed ({rows.Count(r => Gate.Counts(r, gate, qualityGate))} findings)" : "Trial: passed";
 
     /// <summary>The status text. <paramref name="what"/> says what ran, so a built-in only scan never claims to be AI.</summary>
     public static string Describe(IReadOnlyList<FindingRow> rows, string gate, bool failed, string what, bool qualityGate = false)
@@ -76,6 +85,8 @@ public sealed class ScanPublisher(
         var prId = pr.PullRequestId;
         // Problems that were already in the file are only counted in the summary: no comment, no thread.
         if (row.Existing) return;
+        // Rejected by the second check: no thread, ever. The report lists it so a wrong rejection can be noticed.
+        if (row.State == FindingState.Rejected) return;
         if (row.State == FindingState.Fixed)
         {
             var switchedOff = row.Reason == BuiltInReconciler.SwitchedOff;
@@ -224,7 +235,9 @@ public sealed class ScanPublisher(
     {
         var open = OpenRows(rows).ToList();
         var sb = new StringBuilder();
-        sb.Append(failed ? "## PR scan: FAILED\n\n" : "## PR scan: passed\n\n");
+        sb.Append(failed ? "## PR scan: FAILED" : "## PR scan: passed").Append(scan.Trial && failed ? " (trial)\n\n" : "\n\n");
+        if (scan.Trial)
+            sb.Append("**Trial mode is on** for this repository: the status posted to the pull request is always succeeded, so this result does not block the PR.\n\n");
         foreach (var w in scan.WarningList) sb.Append("**Warning:** ").Append(MarkdownSanitizer.Neutralize(w)).Append("\n\n");
         sb.Append($"Checks that ran: {scan.Checks ?? runner.WhatRan(repo)}.\n\n");
         sb.Append($"The gate fails the PR on an open finding of severity **{repo.Gate}** or higher.\n\n");
@@ -241,6 +254,9 @@ public sealed class ScanPublisher(
             sb.Append($"Quality findings without a comment: {capped}. At most {options.Value.Scan.MaxQualityComments} quality comments are posted per pull request, the most serious first; the others are only in the report.\n\n");
         if (notChecked > 0)
             sb.Append($"Dependency items not checked: {notChecked} (for example a version that cannot be compared). The report lists them.\n\n");
+        var rejected = rows.Count(r => r.State == FindingState.Rejected && r.LastScanId == scan.Id);
+        if (rejected > 0)
+            sb.Append($"Rejected by the second check: {rejected} critical or high finding(s) of the AI review. They have no comment and do not count in the gate. The check can be wrong, so please read them in the [report]({ReportUrl(scan.Id)}).\n\n");
         if (notScanned > 0)
             sb.Append($"Not fully scanned by the built-in checks: {notScanned} file(s), because of a size limit or an unreadable file. The report lists them.\n\n");
 

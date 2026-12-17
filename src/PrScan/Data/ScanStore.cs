@@ -5,17 +5,18 @@ namespace PrScan.Data;
 public sealed class ScanStore(Db db, TimeProvider time)
 {
     private const string Cols = "id, repo_id, pr_id, source_commit, target_ref, title, status, attempt, trigger_kind, provider, model, queued_at, started_at, " +
-        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by, merge_base, config_hash, review_kind, review_note, checks, warnings";
+        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by, merge_base, config_hash, review_kind, review_note, checks, warnings, trial";
 
     internal static ScanRow Map(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt32(7),
         r.GetString(8), r.Str(9), r.Str(10), r.Time(11)!.Value, r.Time(12), r.Time(13), r.Str(14), r.Str(15), r.Str(16),
-        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22), r.Str(23), r.Str(24), r.Str(25), r.Str(26), r.Str(27), r.Str(28));
+        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22), r.Str(23), r.Str(24), r.Str(25), r.Str(26), r.Str(27), r.Str(28), r.GetInt32(29) == 1);
 
     private string Now => Sql.Utc(time.GetUtcNow());
 
     /// <summary>What a finished scan remembers for the next one: how it was reviewed and the blob ids of every file of its diff.</summary>
-    public sealed record ReviewRecord(string? MergeBase, string? ConfigHash, string? Kind, string? Note, IReadOnlyList<ScanFile> Files);
+    public sealed record ReviewRecord(string? MergeBase, string? ConfigHash, string? Kind, string? Note, IReadOnlyList<ScanFile> Files,
+        IReadOnlyList<Scanning.SummaryItem>? Summary = null);
 
     public sealed record EnqueueResult(ScanRow? Scan, IReadOnlyList<long> SupersededRunning);
 
@@ -105,6 +106,13 @@ public sealed class ScanStore(Db db, TimeProvider time)
             [("$w", warnings.Count == 0 ? null : string.Join('\n', warnings.Select(w => w.ReplaceLineEndings(" ")))), ("$i", id)], ct: ct);
     }
 
+    /// <summary>Whether trial mode was on when this scan ran. Stored with the scan, so a later publish does not follow a changed setting.</summary>
+    public async Task SetTrialAsync(long id, bool trial, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        await Sql.ExecAsync(c, "UPDATE scans SET trial=$t WHERE id=$i", [("$t", trial ? 1 : 0), ("$i", id)], ct: ct);
+    }
+
     public async Task SetIterationAsync(long id, long iteration, CancellationToken ct = default)
     {
         await using var c = await db.OpenAsync(ct);
@@ -177,6 +185,13 @@ public sealed class ScanStore(Db db, TimeProvider time)
         await using var c = await db.OpenAsync(ct);
         return await Sql.QueryAsync(c, "SELECT path, base_blob, source_blob, outcome FROM scan_files WHERE scan_id=$s ORDER BY path",
             r => new ScanFile(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), [("$s", scanId)], ct: ct);
+    }
+
+    public async Task<List<Scanning.SummaryItem>> SummaryItemsAsync(long scanId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        return await Sql.QueryAsync(c, "SELECT kind, file, text FROM summary_items WHERE scan_id=$s ORDER BY ord",
+            r => new Scanning.SummaryItem(r.GetString(0), r.GetString(1), r.GetString(2)), [("$s", scanId)], ct: ct);
     }
 
     /// <summary>Finished scans whose results were never fully posted (a crash between saving and publishing).</summary>
@@ -258,6 +273,10 @@ public sealed class ScanStore(Db db, TimeProvider time)
         foreach (var f in review.Files)
             await Sql.ExecAsync(c, "INSERT OR REPLACE INTO scan_files (scan_id, path, base_blob, source_blob, outcome) VALUES ($s,$p,$b,$o,$u)",
                 [("$s", scanId), ("$p", f.Path), ("$b", f.BaseBlob), ("$o", f.SourceBlob), ("$u", f.Outcome)], tx, ct);
+        var ord = 0;
+        foreach (var i in review.Summary ?? [])
+            await Sql.ExecAsync(c, "INSERT INTO summary_items (scan_id, ord, kind, file, text) VALUES ($s,$o,$k,$f,$t)",
+                [("$s", scanId), ("$o", ord++), ("$k", i.Kind), ("$f", i.File), ("$t", i.Text)], tx, ct);
         foreach (var s in skipped)
             await Sql.ExecAsync(c, "INSERT INTO skipped_files (scan_id, path, reason) VALUES ($s,$p,$r)",
                 [("$s", scanId), ("$p", s.Path), ("$r", s.Reason)], tx, ct);
@@ -278,6 +297,7 @@ public sealed class ScanStore(Db db, TimeProvider time)
         await Sql.ExecAsync(c, $"DELETE FROM scan_findings WHERE scan_id IN ({victims})", a, tx, ct);
         await Sql.ExecAsync(c, $"DELETE FROM skipped_files WHERE scan_id IN ({victims})", a, tx, ct);
         await Sql.ExecAsync(c, $"DELETE FROM scan_files WHERE scan_id IN ({victims})", a, tx, ct);
+        await Sql.ExecAsync(c, $"DELETE FROM summary_items WHERE scan_id IN ({victims})", a, tx, ct);
         var n = await Sql.ExecAsync(c, $"DELETE FROM scans WHERE id IN ({victims})", a, tx, ct);
         await Sql.ExecAsync(c, "DELETE FROM findings WHERE id NOT IN (SELECT finding_id FROM scan_findings)", tx: tx, ct: ct);
         await Sql.ExecAsync(c, "DELETE FROM pr_state WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.repo_id=pr_state.repo_id AND s.pr_id=pr_state.pr_id)", tx: tx, ct: ct);

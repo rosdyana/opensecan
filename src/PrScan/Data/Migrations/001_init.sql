@@ -9,7 +9,8 @@ CREATE TABLE repos (
   last_gc_at TEXT NULL,
   builtin_only INTEGER NOT NULL DEFAULT 0,
   disabled_scanners TEXT NOT NULL DEFAULT '',
-  quality_gate INTEGER NOT NULL DEFAULT 0
+  quality_gate INTEGER NOT NULL DEFAULT 0,
+  trial INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE scans (
@@ -41,7 +42,8 @@ CREATE TABLE scans (
   review_kind TEXT NULL,
   review_note TEXT NULL,
   checks TEXT NULL,
-  warnings TEXT NULL
+  warnings TEXT NULL,
+  trial INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX ix_scans_pr ON scans (repo_id, pr_id, id);
 CREATE INDEX ix_scans_status ON scans (status, id);
@@ -103,6 +105,16 @@ CREATE TABLE scan_files (
   source_blob TEXT NOT NULL,
   outcome TEXT NOT NULL,
   PRIMARY KEY (scan_id, path)
+);
+
+-- The PR summary as entries per file, so an incremental scan keeps those of files it did not review again.
+CREATE TABLE summary_items (
+  scan_id INTEGER NOT NULL,
+  ord INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  file TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (scan_id, ord)
 );
 
 CREATE TABLE skipped_files (
