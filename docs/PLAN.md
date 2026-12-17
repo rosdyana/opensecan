@@ -79,6 +79,29 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 - [ ] F57 Per-provider context size, output limit and timeout; large PRs are reviewed in batches that fit
 - [ ] F58 The report shows which provider and model produced it
 
+**Built-in scanners (no AI)**
+Run first, inside the app, with repeatable results. Nothing is sent anywhere.
+- [ ] F59 Scanner interface, so more scanners can be added; each can be switched on or off per repo
+- [ ] F60 Secrets: passwords, tokens, API keys, private keys, connection strings. Values are masked in comments
+  and reports, and redacted from everything sent to the AI
+- [ ] F61 Vulnerable dependencies, like WhiteSource/Mend: package, version, CVE, severity, fixed version. Reads
+  NuGet, npm, PyPI, Maven and Go manifests and lock files, including transitive packages when a lock file exists
+- [ ] F62 Local copy of the OSV vulnerability database, refreshed daily, or imported from a file if the server
+  has no internet access. The report shows its age
+- [ ] F63 Code rules: SQL built by string joining, disabled TLS checks, weak crypto, unsafe deserialization,
+  command execution, empty catch blocks, debug leftovers, merge conflict markers
+- [ ] F64 Config rules: Dockerfile, Kubernetes, appsettings/web.config, pipeline YAML
+- [ ] F65 Size rules: very large files and functions, high complexity, duplicated blocks inside the PR
+- [ ] F66 Only problems the PR introduces can fail it; existing ones in touched files are report-only
+- [ ] F67 "Built-in only" mode per repo: no AI at all
+- [ ] F68 Built-in findings go to the AI as known, so it does not report them twice
+
+**AI extras**
+- [ ] F69 Second AI check of each critical or high AI finding before it can fail the PR; rejected ones are
+  listed in the report
+- [ ] F70 PR summary: what changed and which areas are risky, in the summary comment
+- [ ] F71 Trial mode per repo: scans and comments, but the status never fails
+
 **Operations**
 - [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to Claude
 - [ ] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
@@ -110,7 +133,8 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - [ ] F42 Email or Teams notification
 
 ## Not included
-- Full-repository scans, code coverage, duplication metrics
+- Full-repository scans, code coverage, repository-wide duplication metrics
+- Spending limits, work item checks, side-by-side model comparison
 - Fixing code or pushing commits from the server (developers fix locally through MCP)
 - Approving, completing or rejecting PRs
 - GitHub or GitLab
@@ -128,6 +152,10 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
   varies by model. Compare both on the same PRs before making a local-model status required.
 - Waiving happens in Azure DevOps by closing the comment, so it follows Azure DevOps permissions,
   not the roles here.
+
+- Code rules match patterns and do not follow data through the program. They are fast and repeatable but
+  shallower than the AI review.
+- Removing a secret in a later commit does not make it safe, because it stays in Git history. It must be replaced.
 
 ## To verify on the real server
 1. Exact Azure DevOps Server version, and the REST API version it accepts (default setting 7.1)

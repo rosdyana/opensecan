@@ -183,3 +183,34 @@ every page and action; hook auth; dev sign-in absent in Production; HTML and men
 - Index SQLite columns used for queue, PR lookup and list filters.
 
 **Security baseline:** OWASP ASVS level 2 is the checklist for the final review.
+
+## Built-in scanners (`Scanners/`, stage A2)
+`IScanner { string Id; Task<IReadOnlyList<Finding>> ScanAsync(ScanInput, ct); }`. They read the same bare repo and
+diff as the reviewer, run before the AI, in parallel, each with its own timeout. A scanner failure makes the scan
+`error`; it is never ignored. Findings carry `source` (scanner id or `ai`) and `ruleId`, and go through the same
+anchoring, matching, waiver, gate and publishing code. For built-in findings, "not reported any more" means fixed.
+
+- **Rules engine:** rules are data files in the repo (id, title, severity, category, languages, pattern, exclusions,
+  message, fix, examples that must and must not match). Patterns use `RegexOptions.NonBacktracking`. A test runs
+  every rule against its own examples. Only added lines can produce gate findings.
+- **Secrets:** known token formats, private keys, connection strings, and assignments to secret-like names with an
+  entropy check. Ignore obvious placeholders. Store and show only the rule, the location and a masked value (first
+  4 characters at most). The fingerprint uses an HMAC of the value with an app key, never the value.
+- **Redaction:** one redactor is applied to every string sent to any LLM: diff, PR title and description, and all
+  tool results. This also covers secrets in unchanged files.
+- **Dependencies:** parse base and head manifests and lock files. Never run package managers. Packages added or
+  changed to a vulnerable version are gate findings; existing ones are report-only. Version matching follows each
+  ecosystem's own ordering rules. Unresolvable versions are reported as "not checked".
+- **OSV database:** per-ecosystem archives into a separate SQLite file, swapped in atomically after validation.
+  Protect against zip bombs and path traversal. No database: the dependency scanner reports "not checked"
+  clearly in the report and summary comment. Older than 7 days: warning on the report and health page.
+- **Size rules:** language-neutral line and nesting heuristics; medium severity at most.
+
+Order: built-in scanners, then the AI review (skipped in built-in only mode), then AI verification, gate, publish.
+
+**AI verification:** one new session for each batch of critical and high AI findings, with the read tools, asked to
+disprove each one. Result `confirmed` or `rejected` with a reason. Rejected findings do not gate and get no comment.
+A failed verification keeps the finding as confirmed. Built-in findings skip this step.
+
+**Trial mode:** the status is `succeeded` with the description "Trial: would have failed (n)". Scan errors still post
+`error`.
