@@ -70,7 +70,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             var result = await ToolLoop.RunAsync(new LoopSpec<Submission>(session, user, ReviewTools.SubmitName, json => SubmissionValidator.Validate(json, known),
                 input.Reader, input.Budget, limits), ct);
             log.LogDebug("review part {Index}/{Count} done", index, count);
-            return Redacted(result);
+            return Redacted(await AiQualityGuard.ApplyAsync(result, part.Files, input.Reader, ct));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

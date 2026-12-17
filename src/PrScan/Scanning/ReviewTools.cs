@@ -32,16 +32,19 @@ public static class ReviewTools
      "properties":{
        "summary":{"type":"string","description":"Two to five sentences about this part of the change."},
        "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
-         "required":["severity","category","file","line","title","explanation","suggestion","known_id"],
+         "required":["severity","category","file","line","title","explanation","suggestion","known_id","duplicate_of"],
          "properties":{
            "severity":{"type":"string","enum":["critical","high","medium","low"]},
-           "category":{"type":"string","enum":["bug","security","performance","maintainability"]},
+           "category":{"type":"string","enum":["bug","security","performance","maintainability","quality"]},
            "file":{"type":"string","description":"Repository-relative path of a changed file"},
            "line":{"type":"integer","description":"Line number on the new side of the diff"},
            "title":{"type":"string","description":"At most 120 characters"},
            "explanation":{"type":"string","description":"What is wrong and why, at most 4000 characters"},
            "suggestion":{"type":["string","null"],"description":"A concrete fix, or null"},
-           "known_id":{"type":["integer","null"],"description":"The id of the listed earlier finding when this is the same problem, otherwise null"}}}}}}
+           "known_id":{"type":["integer","null"],"description":"The id of the listed earlier finding when this is the same problem, otherwise null"},
+           "duplicate_of":{"type":["object","null"],"additionalProperties":false,"required":["file","line"],
+             "description":"Quality findings about duplicated code only: where the existing helper is. Otherwise null",
+             "properties":{"file":{"type":"string"},"line":{"type":"integer"}}}}}}}}
     """;
 
     private const string CheckSchema = """
