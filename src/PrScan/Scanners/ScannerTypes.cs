@@ -244,8 +244,6 @@ public sealed class ScanFileLoader(GitService git, string repoId, string baseSha
         return new LoadedFile(path, LoadStatus.Ok, "", lines, added, longLines);
     }
 
-    private const long MaxAnchorDiffBytes = 16L * 1024 * 1024;
-
     /// <summary>
     /// The added line ranges of a file for anchoring a comment, without reading the file (a lock file can be much larger than the scan limit).
     /// Null when the diff is too large or cannot be produced: the finding is then not anchored. An added file has only added lines.

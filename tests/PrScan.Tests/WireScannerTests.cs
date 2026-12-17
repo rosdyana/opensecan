@@ -236,6 +236,24 @@ public class WireScannerTests
     }
 
     [Fact]
+    public async Task Many_hits_of_one_rule_in_a_file_do_not_look_fixed_when_lines_are_added_above()
+    {
+        var (h, _) = await NewAsync("flask==1.0\n", "flask==1.0\n", [], ["quality"]);
+        await using var _h = h;
+        string Code(int n) => "function f() {\n" + string.Concat(Enumerable.Range(1, n).Select(i => $"  console.log(\"x{i}\");\n")) + "}\n";
+        h.PushFeature("twelve", ("src/a.js", Code(12)));
+        h.Ado.Changes["/src/a.js"] = 22;
+        await h.ScanAsync();
+        Assert.Equal(12, (await h.Findings()).Count);
+        h.PushFeature("more", ("src/a.js", "function g() {\n  console.log(\"new\");\n}\n" + Code(12)));
+        await h.ScanAsync();
+        var rows = await h.Findings();
+        Assert.Equal(13, rows.Count);
+        Assert.All(rows, r => Assert.Equal("open", r.State));
+        Assert.All(h.Ado.FindingThreads(), t => Assert.Equal("active", t["status"]!.ToString()));
+    }
+
+    [Fact]
     public async Task One_problem_gives_one_finding_when_code_and_quality_rules_both_run()
     {
         var (h, _) = await NewAsync("flask==1.0\n", "flask==1.0\n", [], ["code", "quality"]);
@@ -245,7 +263,7 @@ public class WireScannerTests
         await h.ScanAsync();
         var rows = await h.Findings();
         foreach (var g in rows.GroupBy(r => (r.File, r.Line))) Assert.Single(g);
-        Assert.Equal(4, rows.Count); // js debugger, py breakpoint, py import pdb, py set_trace; the C# line has a qualified call the line rule does not match
+        Assert.Equal(5, rows.Count); // js debugger, py breakpoint, py import pdb, py set_trace, C# Debugger.Break
         Assert.All(rows, r => Assert.Equal("code", r.Source));
     }
 

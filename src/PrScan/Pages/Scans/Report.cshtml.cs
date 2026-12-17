@@ -108,7 +108,8 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         var gate = repo?.Gate ?? "high";
         var qualityGate = repo?.QualityGate ?? false;
         var min = Severities.Rank(gate);
-        var gating = all.Count(v => v.IsOpen && Gate.Counts(v.F, gate, qualityGate));
+        // As this scan saw it: a finding that a later scan closed was still open here.
+        var gating = all.Count(v => v.IsOpen && Gate.Counts(v.F with { State = FindingState.Open }, gate, qualityGate));
         var waived = all.Count(v => v.IsWaived && Severities.Rank(v.F.Severity) >= min && (qualityGate || v.F.Category != Gate.QualityCategory));
         var extra = (waived > 0 ? $" {waived} waived." : "")
             + (all.Any(v => v.IsOpen && v.F.Category == Gate.QualityCategory) && !qualityGate ? " Quality findings do not fail a PR in this repository." : "")

@@ -12,7 +12,7 @@ public sealed class QualityScanner : IScanner
     public const string ScannerId = "quality";
     private const int MaxPerFile = 50;
 
-    // Needed to tell what was already there in the earlier version, where the per-rule limit would hide hits.
+    // The per-rule limit would hide hits silently: one past it would look fixed. FindingCap below cuts with a note and keeps findings open.
     private static readonly QualityLimits Unlimited = new() { MaxResultsPerRule = 100_000 };
 
     public string Id => ScannerId;
@@ -37,7 +37,7 @@ public sealed class QualityScanner : IScanner
 
             var addedLines = AddedSet(lf);
             if (addedLines.Count == 0) continue;
-            var outcome = QualityAnalyzer.Analyze(f.Path, string.Join('\n', lf.Lines), addedLines, null, ct);
+            var outcome = QualityAnalyzer.Analyze(f.Path, string.Join('\n', lf.Lines), addedLines, Unlimited, ct);
             if (!outcome.Analyzed)
             {
                 // A generated file is nobody's code: a normal skip. Anything else is a file the rules could not judge, so its findings stay open.

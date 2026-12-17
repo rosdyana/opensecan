@@ -30,7 +30,9 @@ public class WirePageTests
 
         var admin = f.AsNamed("admin.wire@example.test", Roles.Admin);
         var r = await admin.PostWithTokenAsync($"/admin/repos/{rid}", Form("high",
-            ("Settings.AiReview", "false"), ("Settings.QualityGate", "true"), ("Settings.Scanners[quality]", "false"), ("Settings.Scanners[secrets]", "true")));
+            ("Settings.AiReview", "false"), ("Settings.QualityGate", "true"), ("Settings.QualityGate", "false"), ("Settings.Scanners[quality]", "false"),
+            // what a browser sends for a ticked box: its value, then the hidden "false"
+            ("Settings.Scanners[secrets]", "true"), ("Settings.Scanners[secrets]", "false")));
         Assert.Equal(HttpStatusCode.Redirect, r.StatusCode);
         var repo = (await f.Get<RepoStore>().GetAsync(rid))!;
         Assert.True(repo.BuiltInOnly);

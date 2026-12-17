@@ -176,12 +176,13 @@
       "cs"
     ],
     "globs": [],
-    "pattern": "^\\s*Debugger\\.(?:Break|Launch)\\s*\\(\\s*\\)\\s*;",
+    "pattern": "^\\s*(?:(?:global::)?System\\.Diagnostics\\.)?Debugger\\.(?:Break|Launch)\\s*\\(\\s*\\)\\s*;",
     "message": "This call stops the program in a debugger and was probably left in by mistake.",
     "fix": "Remove the call.",
     "matches": [
       "        Debugger.Break();",
-      "Debugger.Launch();"
+      "Debugger.Launch();",
+      "System.Diagnostics.Debugger.Break();"
     ],
     "nonMatches": [
       "var attached = Debugger.IsAttached;",
