@@ -11,6 +11,7 @@ public sealed class PrScanOptions
     public string DefaultProvider { get; set; } = "";
     public Dictionary<string, ProviderOptions> Providers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public EntraOptions Entra { get; set; } = new();
+    public OsvOptions Osv { get; set; } = new();
 }
 
 public sealed class AdoOptions
@@ -70,4 +71,28 @@ public sealed class EntraOptions
     public string TenantId { get; set; } = "";
     public string ClientId { get; set; } = "";
     public string ClientSecret { get; set; } = "";
+}
+
+/// <summary>Local copy of the OSV vulnerability database used by the dependency scanner.</summary>
+public sealed class OsvOptions
+{
+    public static readonly string[] DefaultEcosystems = ["npm", "NuGet", "PyPI", "Maven", "Go"];
+
+    /// <summary>The daily refresh job runs only when this is true. Imports from <see cref="LocalFolder"/> can always be triggered by code.</summary>
+    public bool Enabled { get; set; }
+    /// <summary>https only. The host is taken from here and redirects to another host are refused.</summary>
+    public string BaseUrl { get; set; } = "https://osv-vulnerabilities.storage.googleapis.com";
+    /// <summary>When set, archives are imported from this folder ({Ecosystem}/all.zip or {Ecosystem}.zip) and nothing is downloaded.</summary>
+    public string? LocalFolder { get; set; }
+    /// <summary>When set, replaces the default list completely.</summary>
+    public string[]? Ecosystems { get; set; }
+    public string[] EffectiveEcosystems => Ecosystems ?? DefaultEcosystems;
+    public int RefreshHours { get; set; } = 24;
+    public int JitterMinutes { get; set; } = 30;
+    public int StaleAfterDays { get; set; } = 7;
+    public int MaxDownloadMegabytes { get; set; } = 2048;
+    public int MaxEntryMegabytes { get; set; } = 16;
+    public int MaxUncompressedMegabytes { get; set; } = 16384;
+    public int MaxArchiveEntries { get; set; } = 2_000_000;
+    public int MaxParallelChecks { get; set; } = 8;
 }

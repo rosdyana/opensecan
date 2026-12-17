@@ -33,6 +33,8 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
         Need(s.MaxTotalTokens >= 1000, "PrScan:Scan:MaxTotalTokens must be at least 1000");
         Need(s.RetentionDays >= 1, "PrScan:Scan:RetentionDays must be at least 1");
 
+        ValidateOsv(o.Osv, Need, (string? x, out Uri u) => Abs(x, out u));
+
         Need(o.Providers.Count > 0, "PrScan:Providers needs at least one provider");
         Need(o.Providers.ContainsKey(o.DefaultProvider ?? ""), "PrScan:DefaultProvider must name an entry of PrScan:Providers");
         foreach (var (pn, p) in o.Providers)
@@ -62,5 +64,22 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
             }
         }
         return e.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(e);
+    }
+
+    private delegate bool AbsUri(string? s, out Uri u);
+
+    private static void ValidateOsv(OsvOptions v, Action<bool, string> need, AbsUri abs)
+    {
+        need(abs(v.BaseUrl, out var b) && b.Scheme == Uri.UriSchemeHttps && b.UserInfo.Length == 0, "PrScan:Osv:BaseUrl must be an absolute https URL without credentials");
+        need(string.IsNullOrEmpty(v.LocalFolder) || Path.IsPathRooted(v.LocalFolder), "PrScan:Osv:LocalFolder must be an absolute path");
+        need(v.EffectiveEcosystems.All(x => Array.Exists(OsvOptions.DefaultEcosystems, d => d == x)), "PrScan:Osv:Ecosystems may only list npm, NuGet, PyPI, Maven and Go");
+        need(v.RefreshHours >= 1, "PrScan:Osv:RefreshHours must be at least 1");
+        need(v.JitterMinutes >= 0, "PrScan:Osv:JitterMinutes must be 0 or more");
+        need(v.StaleAfterDays >= 1, "PrScan:Osv:StaleAfterDays must be at least 1");
+        need(v.MaxDownloadMegabytes >= 1, "PrScan:Osv:MaxDownloadMegabytes must be at least 1");
+        need(v.MaxEntryMegabytes >= 1, "PrScan:Osv:MaxEntryMegabytes must be at least 1");
+        need(v.MaxUncompressedMegabytes >= 1, "PrScan:Osv:MaxUncompressedMegabytes must be at least 1");
+        need(v.MaxArchiveEntries >= 1, "PrScan:Osv:MaxArchiveEntries must be at least 1");
+        need(v.MaxParallelChecks is >= 1 and <= 64, "PrScan:Osv:MaxParallelChecks must be 1..64");
     }
 }
