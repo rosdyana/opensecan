@@ -11,6 +11,8 @@ public sealed class PrScanOptions
     public string DefaultProvider { get; set; } = "";
     public Dictionary<string, ProviderOptions> Providers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public EntraOptions Entra { get; set; } = new();
+    /// <summary>Development only: maps /dev-signin. Ignored (with a warning) in every other environment.</summary>
+    public bool DevSignIn { get; set; }
 }
 
 public sealed class AdoOptions
@@ -64,7 +66,7 @@ public sealed class ProviderOptions
     public int EffectiveMaxParallelRequests => MaxParallelRequests ?? (Type == "Foundry" ? 4 : 1);
 }
 
-/// <summary>Read by the sign-in stage; only bound here.</summary>
+/// <summary>Microsoft Entra ID app registration (single tenant). No defaults: the values come from settings outside the repo.</summary>
 public sealed class EntraOptions
 {
     public string TenantId { get; set; } = "";

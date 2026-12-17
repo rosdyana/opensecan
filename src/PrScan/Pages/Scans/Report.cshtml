@@ -1,0 +1,182 @@
+@page "/scans/{id:long}"
+@model ReportModel
+@{
+    var s = Model.Scan;
+    ViewData["Title"] = "Scan #" + s.Id;
+}
+@functions {
+    void Finding(FindingView v)
+    {
+        var f = v.F;
+        <article class="finding" aria-label="@f.Title">
+          <h4><span class="sev sev-@f.Severity">@f.Severity</span> @f.Title</h4>
+          <p class="meta">
+            @f.Category
+            · <code>@f.File</code>@(f.Anchored ? ":" + f.Line : "")
+            @if (!f.Anchored) { <span> · not on a changed line</span> }
+            @if (v.IsWaived) { <span> · waived by @(f.WaivedBy ?? "unknown")</span> }
+            @if (v.IsFixed) { <span> · fixed@(f.FixedCommit is { Length: > 0 } c ? " in " + Fmt.ShortSha(c) : "")</span> }
+          </p>
+          @if (f.LineText.Length > 0)
+          {
+            <pre class="code"><code>@f.LineText</code></pre>
+          }
+          <pre class="text">@f.Body</pre>
+          @if (!string.IsNullOrWhiteSpace(f.Suggestion))
+          {
+            <p class="label">Suggested fix</p>
+            <pre class="text">@f.Suggestion</pre>
+          }
+          @if (!string.IsNullOrWhiteSpace(f.Reason))
+          {
+            <p class="label">Reason</p>
+            <pre class="text">@f.Reason</pre>
+          }
+        </article>
+    }
+}
+
+<h1>Scan #@s.Id</h1>
+<p class="lead">@s.Title</p>
+
+<section aria-labelledby="result">
+  <h2 id="result">Result</h2>
+  <p><span class="status s-@s.Status">@s.Status</span> @Model.GateReason</p>
+  @if (!string.IsNullOrEmpty(s.Error))
+  {
+    <p class="label">Error</p>
+    <pre class="text">@s.Error</pre>
+  }
+  @if (!Model.IsLatest)
+  {
+    <p class="muted">A newer scan of this PR exists.</p>
+  }
+  @if (!string.IsNullOrWhiteSpace(s.Summary))
+  {
+    <p class="label">Summary</p>
+    <pre class="text">@s.Summary</pre>
+  }
+  @if (Model.CanRescan)
+  {
+    <form method="post" asp-page="/Scans/Rescan" asp-route-id="@s.Id">
+      <button type="submit">Re-scan current commit</button>
+    </form>
+  }
+</section>
+
+<section aria-labelledby="details">
+  <h2 id="details">Details</h2>
+  <dl class="grid">
+    <dt>Repository</dt><dd>@Fmt.RepoName(Model.Repo, s.RepoId)</dd>
+    <dt>Pull request</dt>
+    <dd>
+      @if (Model.PrUrl is not null) { <a href="@Model.PrUrl" rel="noreferrer noopener" target="_blank">!@s.PrId in Azure DevOps</a> }
+      else { <span>!@s.PrId</span> }
+    </dd>
+    <dt>Target branch</dt><dd><code>@s.TargetRef</code></dd>
+    <dt>Commit</dt><dd><code>@Fmt.ShortSha(s.SourceCommit)</code></dd>
+    <dt>Review</dt><dd>@(s.ReviewKind ?? "n/a")@(string.IsNullOrEmpty(s.ReviewNote) ? "" : " - " + s.ReviewNote)</dd>
+    <dt>Provider and model</dt><dd>@(s.Provider ?? "n/a") / @(s.Model ?? "n/a")</dd>
+    <dt>Trigger</dt><dd>@s.Trigger@(s.RequestedBy is null ? "" : " by " + s.RequestedBy)</dd>
+    <dt>Queued (UTC)</dt><dd><time datetime="@Fmt.Iso(s.QueuedAt)">@Fmt.Time(s.QueuedAt)</time></dd>
+    <dt>Started (UTC)</dt><dd>@Fmt.Time(s.StartedAt)</dd>
+    <dt>Finished (UTC)</dt><dd>@Fmt.Time(s.FinishedAt)</dd>
+    <dt>Duration</dt><dd>@Fmt.Duration(s.StartedAt, s.FinishedAt)</dd>
+    <dt>Tokens (in / out)</dt><dd>@Fmt.Number(s.InputTokens) / @Fmt.Number(s.OutputTokens)</dd>
+    <dt>Tool calls</dt><dd>@s.ToolCalls</dd>
+    <dt>Attempt</dt><dd>@s.Attempt</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="findings">
+  <h2 id="findings">Findings (@Model.TotalFindings)</h2>
+  <form method="get" class="filters" aria-label="Filter findings">
+    <label>Severity
+      <select name="severity">
+        <option value="">All</option>
+        @foreach (var x in PrScan.Scanning.Severities.All)
+        {
+          <option value="@x" selected="@(x == Model.Filter.Severity)">@x</option>
+        }
+      </select>
+    </label>
+    <label>Category
+      <select name="category">
+        <option value="">All</option>
+        @foreach (var x in Model.Categories)
+        {
+          <option value="@x" selected="@(x == Model.Filter.Category)">@x</option>
+        }
+      </select>
+    </label>
+    <label>Show
+      <select name="show">
+        @foreach (var x in ReportFilter.Shows)
+        {
+          <option value="@x" selected="@(x == Model.Filter.Show)">@x</option>
+        }
+      </select>
+    </label>
+    <label>File or title contains
+      <input type="search" name="q" value="@Model.Filter.Q" maxlength="100">
+    </label>
+    <button type="submit">Filter</button>
+    <a asp-page="/Scans/Report" asp-route-id="@s.Id">Reset</a>
+  </form>
+
+  @if (Model.Hidden > 0)
+  {
+    <p class="notice">Showing the first @ReportModel.MaxShown findings; @Model.Hidden more match. Narrow the filter.</p>
+  }
+  @if (Model.Open.Count + Model.Waived.Count + Model.Fixed.Count == 0)
+  {
+    <p>No findings match.</p>
+  }
+
+  @if (Model.Open.Count > 0)
+  {
+    <h3>Open (@Model.Open.Count)</h3>
+    @foreach (var sev in PrScan.Scanning.Severities.All)
+    {
+      var group = Model.Open.Where(v => v.F.Severity == sev).ToList();
+      if (group.Count == 0) { continue; }
+      <h3 class="sevhead sev-@sev">@sev (@group.Count)</h3>
+      @foreach (var v in group) { Finding(v); }
+    }
+    @* Findings with a severity outside the known list are still shown. *@
+    @foreach (var v in Model.Open.Where(v => !PrScan.Scanning.Severities.All.Contains(v.F.Severity))) { Finding(v); }
+  }
+  @if (Model.Waived.Count > 0)
+  {
+    <h3>Waived (@Model.Waived.Count)</h3>
+    @foreach (var v in Model.Waived) { Finding(v); }
+  }
+  @if (Model.Fixed.Count > 0)
+  {
+    <h3>Fixed (@Model.Fixed.Count)</h3>
+    @foreach (var v in Model.Fixed) { Finding(v); }
+  }
+</section>
+
+<section aria-labelledby="skipped">
+  <h2 id="skipped">Skipped files (@Model.Skipped.Count)</h2>
+  @if (Model.Skipped.Count == 0)
+  {
+    <p>None.</p>
+  }
+  else
+  {
+    <div class="scroll">
+    <table>
+      <caption class="sr">Files not reviewed</caption>
+      <thead><tr><th scope="col">File</th><th scope="col">Reason</th></tr></thead>
+      <tbody>
+        @foreach (var k in Model.Skipped)
+        {
+          <tr><td class="wrap"><code>@k.Path</code></td><td>@k.Reason</td></tr>
+        }
+      </tbody>
+    </table>
+    </div>
+  }
+</section>

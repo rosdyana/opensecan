@@ -1,0 +1,119 @@
+@page "/"
+@model IndexModel
+@{
+    ViewData["Title"] = "Scans";
+}
+<h1>Scans</h1>
+
+<form method="get" class="filters" aria-label="Filter scans">
+  <label>Repository
+    <select name="repo">
+      <option value="">All</option>
+      @foreach (var r in Model.Repos)
+      {
+        <option value="@r.Id" selected="@(r.Id == Model.Repo)">@r.Project / @r.Name</option>
+      }
+    </select>
+  </label>
+  <label>Status
+    <select name="status">
+      <option value="">All</option>
+      @foreach (var s in IndexModel.Statuses)
+      {
+        <option value="@s" selected="@(s == Model.Status)">@s</option>
+      }
+    </select>
+  </label>
+  <label>From (UTC)
+    <input type="date" name="from" value="@Model.From">
+  </label>
+  <label>To (UTC)
+    <input type="date" name="to" value="@Model.To">
+  </label>
+  <label>Per page
+    <select name="size">
+      @foreach (var n in Paging.Sizes)
+      {
+        <option value="@n" selected="@(n == Model.PageSize)">@n</option>
+      }
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+  <a href="~/">Reset</a>
+</form>
+
+<p>@Model.Total scan(s)</p>
+
+@if (Model.Rows.Count == 0)
+{
+  <p>No scans match.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">Scans, newest first</caption>
+    <thead>
+      <tr>
+        <th scope="col">Scan</th>
+        <th scope="col">Repository</th>
+        <th scope="col">PR</th>
+        <th scope="col">Title</th>
+        <th scope="col">Status</th>
+        <th scope="col">Open findings</th>
+        <th scope="col">Queued (UTC)</th>
+        <th scope="col">Duration</th>
+      </tr>
+    </thead>
+    <tbody>
+      @foreach (var row in Model.Rows)
+      {
+        var s = row.Scan;
+        <tr>
+          <td><a asp-page="/Scans/Report" asp-route-id="@s.Id">#@s.Id</a></td>
+          <td>@Fmt.RepoName(row.Repo, s.RepoId)</td>
+          <td>
+            @if (row.PrUrl is not null)
+            {
+              <a href="@row.PrUrl" rel="noreferrer noopener" target="_blank">!@s.PrId</a>
+            }
+            else
+            {
+              <span>!@s.PrId</span>
+            }
+          </td>
+          <td class="wrap">@s.Title</td>
+          <td><span class="status s-@s.Status">@s.Status</span></td>
+          <td>
+            @if (row.Open.Count == 0) { <span>0</span> }
+            else
+            {
+              @foreach (var sev in PrScan.Scanning.Severities.All)
+              {
+                if (row.Open.TryGetValue(sev, out var n)) { <span class="sev sev-@sev">@sev @n</span> }
+              }
+            }
+          </td>
+          <td><time datetime="@Fmt.Iso(s.QueuedAt)">@Fmt.Time(s.QueuedAt)</time></td>
+          <td>@Fmt.Duration(s.StartedAt, s.FinishedAt)</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}
+
+@if (Model.LastPage > 1)
+{
+  <nav class="pager" aria-label="Pages">
+    @if (Model.PageNo > 1)
+    {
+      <a asp-page="/Index" asp-all-route-data="Model.RouteFor(Model.PageNo - 1)" rel="prev">Previous</a>
+    }
+    <span>Page @Model.PageNo of @Model.LastPage</span>
+    @if (Model.PageNo < Model.LastPage)
+    {
+      <a asp-page="/Index" asp-all-route-data="Model.RouteFor(Model.PageNo + 1)" rel="next">Next</a>
+    }
+  </nav>
+}

@@ -135,8 +135,9 @@ public class HookTests : IAsyncLifetime
         Assert.Equal("nosniff", h.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Contains("frame-ancestors 'none'", h.Headers.GetValues("Content-Security-Policy").Single());
         Assert.True(h.Headers.Contains("Strict-Transport-Security"));
-        foreach (var path in new[] { "/", "/scans/1", "/admin/repos", "/admin/health", "/admin/audit", "/dev-signin?role=Admin", "/signin-oidc", "/index.html", "/appsettings.json" })
-            Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync(path)).StatusCode);
+        // Stage B adds the web pages (covered in WebPageTests); these must still not exist.
+        foreach (var path in new[] { "/dev-signin?role=Admin", "/index.html", "/appsettings.json" })
+            Assert.True(HttpStatusCode.NotFound == (await c.GetAsync(path)).StatusCode, path);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, (await c.GetAsync("/hooks/azure-devops")).StatusCode);
     }
 }

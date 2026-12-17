@@ -1,0 +1,11 @@
+@page "/status/{code:int}"
+@model StatusModel
+@{
+    ViewData["Title"] = Model.Heading;
+}
+<h1>@Model.Heading</h1>
+<p>@Model.Text</p>
+@if (!User.Identity!.IsAuthenticated)
+{
+  <p><a asp-page="/SignIn">Sign in</a></p>
+}
