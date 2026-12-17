@@ -1,0 +1,109 @@
+# AI PR scanner for Azure DevOps Server: plan
+
+Internal tool. A PR is opened in Azure DevOps, Claude reviews it, the PR gets
+comments and a pass/fail status, and the full report opens in an internal web app.
+
+## Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Host | ASP.NET Core 10 on Windows/IIS | Same setup as SatuVault |
+| AI | Claude on Microsoft Foundry, official C# SDK (`Anthropic.Foundry`) | No Docker, Node or Claude CLI on the server |
+| Model | Setting; default `claude-opus-5-5` | Must match the Foundry deployment name |
+| Storage | SQLite | No database server to run |
+| Trigger | Service hook, with polling as fallback | Server may refuse webhooks to internal addresses |
+| Where scans run | In the app, not in a pipeline | PR authors can edit pipeline YAML, which could expose keys or fake a pass |
+| PR code | Read only, never built or executed | PR content is untrusted |
+| Certificates | Trusted through the Windows certificate store | No "accept any certificate" option |
+| Extension | Private `.vsix`, uploaded to our own server | No Marketplace publishing |
+
+## Features
+
+### Milestone 1: the app
+
+**Trigger and queue**
+- [ ] F1 Service hook endpoint for PR created and updated, protected by a secret
+- [ ] F2 Polling fallback, interval configurable
+- [ ] F3 Hook payload is only a hint; the PR is always re-read from Azure DevOps
+- [ ] F4 Durable job queue: survives restarts, one active scan per PR, configurable parallel scans
+- [ ] F5 A new push cancels the older scan of that PR
+- [ ] F6 Draft PRs skipped by default (configurable)
+- [ ] F7 Repo allowlist: only listed projects/repos are scanned
+
+**AI scan**
+- [ ] F8 Reviews changed code for bugs, security, performance and maintainability
+- [ ] F9 Claude can read related code through three tools: read file, search, list folder; all locked to the checkout
+- [ ] F10 Each finding has severity, category, file, line, explanation and suggested fix
+- [ ] F11 Findings are validated against a fixed schema and the real diff
+- [ ] F12 Skips lockfiles, generated files and binaries; the report lists what was skipped
+- [ ] F13 Limits per scan: diff size, tokens, tool calls and time
+- [ ] F14 PR text and code are treated as data, so instructions hidden in them are not followed
+
+**Result in Azure DevOps**
+- [ ] F15 PR status: `pending`, `succeeded`, `failed` or `error`, linked to the report
+- [ ] F16 Configurable gate; default: any critical or high finding fails
+- [ ] F17 Timeouts, oversized PRs and AI failures post `error`, never `succeeded`
+- [ ] F18 Inline comment on the exact changed line for each finding
+- [ ] F19 One summary comment: result, counts, report link
+- [ ] F20 Re-scan updates existing comments, no duplicates
+- [ ] F21 Comment threads are resolved when the finding is fixed
+- [ ] F22 A thread closed by a person as "won't fix" or "by design" stays closed and stops counting in the gate
+- [ ] F23 Results for an outdated commit are never posted
+- [ ] F24 Merge blocking through a required-status branch policy (set in Azure DevOps)
+
+**Web app**
+- [ ] F25 Report page: result, findings by severity, code snippets, skipped files, duration, token use
+- [ ] F26 Scan list, filtered by repo, status and date
+- [ ] F27 Re-scan button
+- [ ] F28 Windows sign-in
+- [ ] F29 Health page: Azure DevOps, Foundry, Git and queue checks
+
+**Operations**
+- [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to Claude
+- [ ] F31 Checkouts deleted after each scan; old reports removed after a configurable number of days
+- [ ] F32 Interrupted scans are retried once on startup, then marked `error`
+- [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
+
+### Milestone 2: Azure DevOps extension
+- [ ] F34 **AI Scan** tab on the PR: result, findings, report link
+- [ ] F35 Re-scan button in the tab
+- [ ] F36 Page under Repos listing recent scans
+- [ ] F37 `.vsix` build script and upload guide
+
+### Milestone 3: later
+- [ ] F38 Per-repo rules file, read from the target branch so a PR cannot weaken its own rules
+- [ ] F39 Mark as false positive, remembered for that repo
+- [ ] F40 Trends per repo: findings, pass rate, token cost
+- [ ] F41 Reply to a comment to ask the AI about a finding
+- [ ] F42 Email or Teams notification
+
+## Not included
+- Full-repository scans, code coverage, duplication metrics
+- Fixing code or pushing commits
+- Approving, completing or rejecting PRs
+- GitHub or GitLab
+
+## Known limits
+- AI results vary between runs and can miss bugs. Start with the status optional, and make it
+  required once results are trusted.
+- Anyone who can comment can close a thread, so F22 also lets a PR author waive a finding.
+  The report shows who closed it.
+
+## To verify on the real server
+1. Exact Azure DevOps Server version, and the REST API version it accepts (default setting 7.1)
+2. Service hook can reach the app's internal address; otherwise use polling
+3. Uploading a private `.vsix` at `/_gallery/manage`
+4. PR tab extension point works on this version
+5. IIS server can reach the Foundry endpoint over HTTPS
+6. Foundry deployment name, and whether it is Hosted on Azure
+
+## Prerequisites
+- .NET 10 Hosting Bundle and Git for Windows on the IIS server
+- App pool always running, idle timeout 0
+- Bot account token: read code, post PR comments and statuses
+- Azure DevOps and app servers trust each other's certificates
+
+## Testing
+Simulated Azure DevOps and Foundry servers cover the full flow: new PR, re-scan, new push during a
+scan, fixed finding, closed thread, oversized PR, AI timeout, app restart and hostile PR content.
+The first live run is on the user's server.

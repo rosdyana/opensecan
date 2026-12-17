@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+node_modules/
+*.vsix
+*.db
+*.db-shm
+*.db-wal
+appsettings.Local.json
+appsettings.Production.json
+.DS_Store
