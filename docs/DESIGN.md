@@ -316,6 +316,35 @@ Over a limit: "not checked" in the report and summary, never silent.
 - A finding that returns after the bot fixed it does not use up the single reopen after a person's "resolved".
 - The last reply key is stored on the finding, so a deleted reply is not posted again.
 
+## Security review (2026-12-18, ASVS level 2)
+
+Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:
+- Comments: the markdown sanitizer follows CommonMark openers (a backslash-escaped backtick, a mismatched backtick run, a fence
+  whose info string has a backtick, a span across a fence line are not code); stray backticks become `&#96;`; `www.` links are put
+  in code; the code-span regex has a 1 s timeout and falls back to treating everything as plain text.
+- `known_id`: naming a waived id absorbs only a finding that is no worse than the waived one; naming any id never lowers its severity.
+- Binary data in a file of no known binary type is listed as "not checked for secrets" (one NUL byte no longer hides a file).
+- Size checks: block headers keep at most 200 characters, nesting deeper than 1000 stops the file (kept open, listed as skipped),
+  added-line counts use prefix sums, Python block ends are found in one pass; cancellation is checked inside the loops.
+- Dependency scan: each distinct blob is parsed once per commit; per-commit caps of 256 MB read and 2,000,000 package entries
+  give a "not fully checked" warning; parsers honour cancellation; TOML arrays are joined without quadratic copying; versions
+  accept ASCII digits only.
+- AI: `read_file` lines are cut at 500 characters and the result at 64 KB; unknown tool names use the tool-call budget; the
+  OpenAI-compatible answer is capped at 8 MB and a malformed answer is an `LlmException`; its BaseUrl must be https unless it is
+  loopback or `AllowInsecureHttp` is set, and may not hold credentials.
+- Web: denied access and failed hook sign-ins are logged (user, path, remote IP); the hook is rate limited per IP
+  (`Ado:HookRequestsPerMinute`, default 60); audit entries carry the Entra object id; the production example sets `AllowedHosts`.
+
+Accepted, not changed:
+- A "fixed" verdict of the earlier-findings check needs only some change in the PR since the finding was last seen, not a change
+  in its own file: a fix often lands elsewhere (a guard in a caller). The bot replies "Fixed in commit X: reason" on the thread, so a
+  wrong close is visible.
+- The model may file a security problem under `quality` (capped at medium, gates only with the repo's quality gate).
+- No token cap per PR or per day beyond `MaxTotalTokens` per scan (user decision: no spending limits).
+- Work item and PR references (`#123`) inside code spans are left as they are.
+- One hook secret for all projects; sessions last 8 hours without an idle timeout; blobs over 16 MB are read one at a time.
+- The DataDirectory permissions come from the install script's folder ACL.
+
 ## Direct packages
 | Package | Reason | Licence |
 |---|---|---|
