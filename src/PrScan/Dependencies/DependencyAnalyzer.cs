@@ -12,16 +12,30 @@ public enum PackageStatus
 /// One advisory that affects a package version. Id, Cves and Summary are untrusted text from the vulnerability feed:
 /// the publisher must neutralize Markdown, HTML and @mentions before posting them.
 /// </summary>
-public sealed record AdvisoryHit(string Id, IReadOnlyList<string> Cves, string Summary, SeverityLevel Severity, bool SeverityKnown, double? Score);
+/// <remarks>
+/// Records that share an id or alias (GHSA, CVE, PYSEC...) are one hit: <see cref="Id"/> is the primary record (worst severity),
+/// <see cref="AllIds"/> lists every merged id, <see cref="Cves"/> every CVE alias. <see cref="IsIntroduced"/> is true when no base
+/// version of the package was affected by this advisory.
+/// </remarks>
+public sealed record AdvisoryHit(
+    string Id, IReadOnlyList<string> Cves, string Summary, SeverityLevel Severity, bool SeverityKnown, double? Score,
+    IReadOnlyList<string> AllIds, bool IsMalicious, bool IsIntroduced);
 
 /// <summary>
 /// One vulnerable package version (never one result per advisory). Name, Version and Files come from untrusted PR files:
 /// the publisher must neutralize them before posting.
+/// <para><see cref="Status"/> is Introduced when at least one advisory is new in this PR. <see cref="WorstSeverity"/> is the gate severity:
+/// the worst of the introduced advisories when the package is Introduced, otherwise the worst of all. <see cref="WorstSeverityOverall"/> covers all.
+/// For a malicious package (<see cref="IsMalicious"/>) <see cref="FixedVersion"/> is always null: remove the package and treat the machine and its secrets as compromised.</para>
 /// </summary>
 public sealed record VulnerablePackage(
     string Ecosystem, string Name, string Version, PackageStatus Status, IReadOnlyList<AdvisoryHit> Advisories,
     SeverityLevel WorstSeverity, bool WorstSeverityAssumed, string? FixedVersion, IReadOnlyList<string> Files,
-    DependencyKind Kind, IReadOnlyList<string> PreviousVersions);
+    DependencyKind Kind, IReadOnlyList<string> PreviousVersions, bool IsMalicious = false, SeverityLevel WorstSeverityOverall = SeverityLevel.Low)
+{
+    public IReadOnlyList<AdvisoryHit> IntroducedAdvisories => Advisories.Where(a => a.IsIntroduced).ToList();
+    public IReadOnlyList<AdvisoryHit> ExistingAdvisories => Advisories.Where(a => !a.IsIntroduced).ToList();
+}
 
 public sealed record DependencyReport(
     IReadOnlyList<VulnerablePackage> Vulnerable,
@@ -97,7 +111,6 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
                 var localNc = new List<NotCheckedItem>();
                 foreach (var g in w.Chunk)
                 {
-                    var status = baseKeys.Contains((g.Ecosystem, g.NameKey, g.Version)) ? PackageStatus.Existing : PackageStatus.Introduced;
                     if (!lookup.Available)
                     {
                         localNc.Add(new(FileOf(g), "the vulnerability database could not be read", g.Ecosystem, g.Name, g.Version));
@@ -105,7 +118,7 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
                     }
                     if (!lookup.ByNameKey.TryGetValue(g.NameKey, out var advisories)) continue;
                     baseVersions.TryGetValue((g.Ecosystem, g.NameKey), out var prev);
-                    Evaluate(g, status, advisories, prev, localFound, localNc);
+                    Evaluate(g, advisories, prev, localFound, localNc);
                 }
                 lock (sync)
                 {
@@ -116,6 +129,15 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
             }
             finally { gate.Release(); }
         }));
+
+        var baseNc = baseSet.NotChecked.Select(NcKey).ToHashSet();
+        for (var i = 0; i < notChecked.Count; i++)
+        {
+            var n = notChecked[i];
+            var sameInBase = baseNc.Contains(NcKey(n)) ||
+                (n.Ecosystem is not null && n.Package is not null && n.Version is not null && baseKeys.Contains((n.Ecosystem, Ecosystems.NameKey(n.Ecosystem, n.Package), n.Version)));
+            if (sameInBase) notChecked[i] = n with { InBase = true };
+        }
 
         var ordered = found
             .OrderBy(v => v.Status)
@@ -128,9 +150,13 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
         return new DependencyReport(ordered, nc, used, missing, stale, checkedCount);
     }
 
+    /// <summary>Same file, package and reason, with numbers (line numbers, counts) ignored so a shifted line does not make an old item look new.</summary>
+    private static (string, string, string) NcKey(NotCheckedItem n) =>
+        (n.File, n.Package ?? "", System.Text.RegularExpressions.Regex.Replace(n.Reason, "[0-9]+", "#", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)));
+
     private static string FileOf(Group g) => g.Refs[0].File;
 
-    private static void Evaluate(Group g, PackageStatus status, IReadOnlyList<AdvisoryRecord> advisories, List<string>? prev,
+    private static void Evaluate(Group g, IReadOnlyList<AdvisoryRecord> advisories, List<string>? prev,
         List<VulnerablePackage> found, List<NotCheckedItem> notChecked)
     {
         var hits = new List<AdvisoryRecord>();
@@ -138,7 +164,7 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
         foreach (var a in advisories)
             switch (AdvisoryMatcher.Evaluate(a, g.Ecosystem, g.Name, g.Version))
             {
-                case MatchResult.Affected: hits.Add(a); break;
+                case MatchResult.Affected: hits.Add(a.WithMaliciousSeverity()); break;
                 case MatchResult.Unknown: unknownId ??= a.Id; break;
             }
 
@@ -149,10 +175,33 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
             return;
         }
 
-        var ordered = hits.OrderByDescending(h => h.Severity).ThenBy(h => h.Id, StringComparer.Ordinal).ToList();
-        var worst = ordered[0].Severity;
-        var assumed = !ordered.Any(h => h.SeverityKnown && h.Severity == worst);
-        var fix = AdvisoryMatcher.LowestCommonFix(ordered, g.Ecosystem, g.Name, g.Version);
+        // Identities (ids and aliases) of every advisory that already affected some base version of this package.
+        var baseIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bv in prev ?? [])
+            foreach (var a in advisories)
+                if (AdvisoryMatcher.Evaluate(a, g.Ecosystem, g.Name, bv) == MatchResult.Affected) AddIdentities(baseIds, a);
+
+        var clusters = Cluster(hits);
+        var hitList = new List<AdvisoryHit>();
+        foreach (var c in clusters)
+        {
+            var primary = c.OrderByDescending(r => r.Severity).ThenByDescending(r => r.SeverityKnown).ThenBy(r => r.Id, StringComparer.Ordinal).First();
+            var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in c) AddIdentities(identities, r);
+            var cves = c.SelectMany(r => r.Cves).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+            var ids = c.Select(r => r.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            hitList.Add(new AdvisoryHit(primary.Id, cves, primary.Summary, primary.Severity, primary.SeverityKnown, c.Max(r => r.Score), ids,
+                c.Any(r => r.IsMalicious), IsIntroduced: !identities.Overlaps(baseIds)));
+        }
+
+        var ordered = hitList.OrderByDescending(h => h.Severity).ThenBy(h => h.Id, StringComparer.Ordinal).ToList();
+        var introduced = ordered.Where(h => h.IsIntroduced).ToList();
+        var gateSet = introduced.Count > 0 ? introduced : ordered;
+        var worst = gateSet[0].Severity;
+        var assumed = !gateSet.Any(h => h.SeverityKnown && h.Severity == worst);
+        var malicious = ordered.Any(h => h.IsMalicious);
+        // A malicious package has no version to upgrade to: the advice is removal, so no fixed version is offered.
+        var fix = malicious ? null : AdvisoryMatcher.LowestCommonFix(hits, g.Ecosystem, g.Name, g.Version);
         if (fix is not null && g.Ecosystem == Ecosystems.Go && !fix.StartsWith('v')) fix = "v" + fix;
 
         var kinds = g.Refs.Select(r => r.Kind).ToHashSet();
@@ -160,13 +209,41 @@ public sealed class DependencyAnalyzer(IAdvisorySource source, int maxParallel =
             : kinds.Contains(DependencyKind.Transitive) ? DependencyKind.Transitive
             : kinds.All(k => k == DependencyKind.Dev) ? DependencyKind.Dev : DependencyKind.Unknown;
 
+        var status = introduced.Count > 0 ? PackageStatus.Introduced : PackageStatus.Existing;
         found.Add(new VulnerablePackage(
-            g.Ecosystem, g.Name, g.Version, status,
-            ordered.Select(h => new AdvisoryHit(h.Id, h.Cves.ToList(), h.Summary, h.Severity, h.SeverityKnown, h.Score)).ToList(),
+            g.Ecosystem, g.Name, g.Version, status, ordered,
             worst, assumed, fix,
             g.Refs.Select(r => r.File).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
             kind,
-            status == PackageStatus.Introduced && prev is not null ? prev.Where(v => v != g.Version).ToList() : []));
+            status == PackageStatus.Introduced && prev is not null ? prev.Where(v => v != g.Version).ToList() : [],
+            malicious, ordered[0].Severity));
+    }
+
+    private static void AddIdentities(HashSet<string> set, AdvisoryRecord r)
+    {
+        set.Add(r.Id);
+        foreach (var a in r.Aliases) set.Add(a);
+    }
+
+    /// <summary>Groups records that share an id or an alias.</summary>
+    private static List<List<AdvisoryRecord>> Cluster(List<AdvisoryRecord> records)
+    {
+        var clusters = new List<(List<AdvisoryRecord> Recs, HashSet<string> Ids)>();
+        foreach (var r in records)
+        {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AddIdentities(ids, r);
+            var overlapping = clusters.Where(c => c.Ids.Overlaps(ids)).ToList();
+            var merged = (Recs: new List<AdvisoryRecord> { r }, Ids: ids);
+            foreach (var c in overlapping)
+            {
+                merged.Recs.AddRange(c.Recs);
+                merged.Ids.UnionWith(c.Ids);
+                clusters.Remove(c);
+            }
+            clusters.Add(merged);
+        }
+        return clusters.Select(c => c.Recs).ToList();
     }
 }
 

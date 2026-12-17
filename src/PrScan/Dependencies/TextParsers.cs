@@ -19,7 +19,7 @@ public static partial class TextLockParsers
         var budget = new Budget(lim.MaxEntries);
         using var lines = Open(stream, lim);
 
-        string? name = null, version = null, resolution = null;
+        string? name = null, version = null, resolution = null, resolvedUrl = null;
         var keyLine = 0;
         var aliased = false;
         var skipEntry = false;
@@ -28,11 +28,28 @@ public static partial class TextLockParsers
         {
             if (name is null) return;
             if (skipEntry) { name = null; return; }
-            if (aliased) res.Skip(file, "aliased package (npm: alias), real name not resolved", Ecosystems.Npm, name);
+            if (aliased && !skipEntry)
+            {
+                // The real name is in berry's resolution ("real@npm:1.2.3") or in classic's resolved URL (.../real/-/real-1.2.3.tgz).
+                string? real = null;
+                if (resolution is not null && resolution.IndexOf("@npm:", 1, StringComparison.Ordinal) is var ri and > 0) real = resolution[..ri];
+                else if (resolvedUrl is not null && Uri.TryCreate(resolvedUrl, UriKind.Absolute, out var ru))
+                {
+                    var p = ru.AbsolutePath.TrimStart('/');
+                    var cut = p.IndexOf("/-/", StringComparison.Ordinal);
+                    if (cut > 0) real = Uri.UnescapeDataString(p[..cut]);
+                }
+                if (real is null) res.Skip(file, "aliased package (npm: alias), real name not resolved", Ecosystems.Npm, name);
+                else if (version is null) res.Skip(file, "entry has no version", Ecosystems.Npm, real);
+                else if (!NpmVersions.TryResolve(real, version, out _, out var rv, out var why)) res.Skip(file, why!, Ecosystems.Npm, real, version);
+                else if (!ValidName(real, lim)) res.Skip(file, "a package name is empty, too long or has control characters", Ecosystems.Npm);
+                else res.Packages.Add(new(Ecosystems.Npm, real, rv, file, keyLine));
+            }
             else if (resolution is not null && (resolution.Contains("@workspace:", StringComparison.Ordinal) || resolution.Contains("@link:", StringComparison.Ordinal)
                 || resolution.Contains("@portal:", StringComparison.Ordinal))) { /* the repository's own code */ }
             else if (version is null) res.Skip(file, "entry has no version", Ecosystems.Npm, name);
             else if (!ValidName(name, lim)) res.Skip(file, "a package name is empty, too long or has control characters", Ecosystems.Npm);
+            else if (!NpmVersions.TryResolve(name, version, out _, out _, out var why)) res.Skip(file, why!, Ecosystems.Npm, name, version);
             else res.Packages.Add(new(Ecosystems.Npm, name, version, file, keyLine));
             name = null;
         }
@@ -50,20 +67,21 @@ public static partial class TextLockParsers
                 var specs = SplitSpecs(line[..^1]);
                 if (specs.Count == 0) throw new FormatException($"unexpected line {lines.LineNumber}");
                 keyLine = lines.LineNumber;
-                version = null; resolution = null; aliased = false; skipEntry = false;
+                version = null; resolution = null; resolvedUrl = null; aliased = false; skipEntry = false;
                 var first = specs[0];
                 if (first == "__metadata") { skipEntry = true; name = "__metadata"; continue; }
                 var at = first.IndexOf('@', 1);
                 if (at <= 0) throw new FormatException($"unexpected key at line {lines.LineNumber}");
                 name = first[..at];
                 var rest = first[(at + 1)..];
-                aliased = rest.StartsWith("npm:", StringComparison.Ordinal) && rest.IndexOf('@', 4) > 4;
+                aliased = rest.StartsWith("npm:", StringComparison.Ordinal) && rest[4..].IndexOf('@', 1) > 0;
             }
             else if (name is not null && line.Length > 2 && line[2] != ' ')
             {
                 var t = line.Trim();
                 if (t.StartsWith("version", StringComparison.Ordinal)) version = Value(t["version".Length..]);
                 else if (t.StartsWith("resolution", StringComparison.Ordinal)) resolution = Value(t["resolution".Length..]);
+                else if (t.StartsWith("resolved", StringComparison.Ordinal)) resolvedUrl = Value(t["resolved".Length..]);
             }
         }
         Flush();

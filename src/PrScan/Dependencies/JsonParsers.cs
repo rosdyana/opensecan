@@ -102,7 +102,8 @@ public static class JsonLockParsers
                         var top = at == 0 && path.IndexOf(nm, nm.Length, StringComparison.Ordinal) < 0;
                         if (alias is not null && !alias.StartsWith("node_modules", StringComparison.Ordinal)) name = alias;
                         if (!JsonWalk.ValidName(name, lim)) { res.Skip(file, "a package name is empty, too long or has control characters", Ecosystems.Npm); return true; }
-                        v2.Add(new(name, version, line, dev, top));
+                        if (!NpmVersions.TryResolve(name, version, out var rn, out var rv, out var why)) { res.Skip(file, why!, Ecosystems.Npm, name, version); return true; }
+                        v2.Add(new(rn, rv, line, dev, top));
                         return true;
                     });
                     return true;
@@ -150,8 +151,9 @@ public static class JsonLockParsers
             });
             if (version is not null)
             {
-                if (JsonWalk.ValidName(name, lim)) into.Add(new(name, version, line, dev, top));
-                else res.Skip(file, "a package name is empty, too long or has control characters", Ecosystems.Npm);
+                if (!JsonWalk.ValidName(name, lim)) res.Skip(file, "a package name is empty, too long or has control characters", Ecosystems.Npm);
+                else if (!NpmVersions.TryResolve(name, version, out var rn, out var rv, out var why)) res.Skip(file, why!, Ecosystems.Npm, name, version);
+                else into.Add(new(rn, rv, line, dev, top));
             }
             if (nested is not null) into.AddRange(nested);
             return true;

@@ -294,6 +294,125 @@ public class DependencyAnalyzerTests
         Assert.Contains(rep.NotChecked, n => n.Reason.Contains("base commit could not be read", StringComparison.Ordinal));
     }
 
+    private static AdvisoryRecord AdvR(string id, string name, string fixedIn, SeverityLevel sev, string[]? aliases = null, string introduced = "0", bool known = true) =>
+        FakeAdvisories.Adv(id, "npm", name, fixedIn, sev, known, aliases, introduced, "SEMVER");
+
+    [Fact]
+    public async Task Malicious_packages_are_critical_known_and_get_no_fixed_version()
+    {
+        var mal = FakeAdvisories.Adv("MAL-2026-1", "npm", "evil", "2.0.0", SeverityLevel.Medium, known: false, type: "SEMVER");
+        var viaAlias = FakeAdvisories.Adv("GHSA-bad", "npm", "evil2", "2.0.0", SeverityLevel.Low, aliases: ["MAL-2026-2"], type: "SEMVER");
+        var db = new FakeAdvisories().Add("npm", "evil", mal).Add("npm", "evil2", viaAlias);
+        var rep = await new DependencyAnalyzer(db).AnalyzeAsync(PackageSet.Empty, Set(Npm("evil", "1.0.0"), Npm("evil2", "1.0.0")), CancellationToken.None);
+        Assert.Equal(2, rep.Introduced.Count());
+        Assert.All(rep.Vulnerable, v =>
+        {
+            Assert.True(v.IsMalicious);
+            Assert.Equal(SeverityLevel.Critical, v.WorstSeverity);
+            Assert.False(v.WorstSeverityAssumed);
+            Assert.Null(v.FixedVersion); // the advice is removal, never an upgrade
+            Assert.True(v.Advisories[0].IsMalicious);
+        });
+    }
+
+    [Fact]
+    public async Task An_upgrade_that_improves_things_is_not_introduced_and_only_new_advisories_set_the_gate()
+    {
+        var ids = new[] { "A", "B", "C", "D", "E" };
+        var db = new FakeAdvisories();
+        // A..E affect 1.0.0; only D and E also affect 1.1.0 (fixed in 1.2.0 and 1.3.0). A, B and C are fixed in 1.1.0.
+        foreach (var (id, fix) in new[] { ("A", "1.1.0"), ("B", "1.1.0"), ("C", "1.1.0"), ("D", "1.2.0"), ("E", "1.3.0") })
+            db.Add("npm", "pkg", AdvR(id, "pkg", fix, SeverityLevel.Critical));
+        Assert.Equal(5, ids.Length);
+
+        var better = await new DependencyAnalyzer(db).AnalyzeAsync(Set(Npm("pkg", "1.0.0")), Set(Npm("pkg", "1.1.0")), CancellationToken.None);
+        var v = Assert.Single(better.Vulnerable);
+        Assert.Equal(PackageStatus.Existing, v.Status);
+        Assert.Empty(v.IntroducedAdvisories);
+        Assert.Equal(["D", "E"], v.ExistingAdvisories.Select(a => a.Id));
+        Assert.Equal("1.3.0", v.FixedVersion); // the fix still has to cover everything
+        Assert.Empty(better.Introduced);
+
+        // 1.1.0 also picks up a new, low advisory F (introduced in 1.1.0): the package is Introduced and the gate severity comes from F only.
+        db.Add("npm", "pkg", AdvR("F", "pkg", "1.4.0", SeverityLevel.Low, introduced: "1.1.0"));
+        var worse = await new DependencyAnalyzer(db).AnalyzeAsync(Set(Npm("pkg", "1.0.0")), Set(Npm("pkg", "1.1.0")), CancellationToken.None);
+        var w = Assert.Single(worse.Introduced);
+        Assert.Equal(["F"], w.IntroducedAdvisories.Select(a => a.Id));
+        Assert.Equal(["D", "E"], w.ExistingAdvisories.Select(a => a.Id));
+        Assert.Equal(SeverityLevel.Low, w.WorstSeverity);
+        Assert.Equal(SeverityLevel.Critical, w.WorstSeverityOverall);
+        Assert.Equal(["1.0.0"], w.PreviousVersions);
+
+        // Brand-new package: everything is introduced.
+        var fresh = await new DependencyAnalyzer(db).AnalyzeAsync(PackageSet.Empty, Set(Npm("pkg", "1.1.0")), CancellationToken.None);
+        Assert.All(fresh.Introduced.Single().Advisories, a => Assert.True(a.IsIntroduced));
+        Assert.Equal(SeverityLevel.Critical, fresh.Introduced.Single().WorstSeverity);
+    }
+
+    [Fact]
+    public async Task Existing_is_decided_by_id_and_alias_so_ghsa_and_cve_records_match()
+    {
+        var db = new FakeAdvisories()
+            .Add("npm", "pkg", AdvR("GHSA-old", "pkg", "1.1.0", SeverityLevel.High, ["CVE-2024-1"]))
+            .Add("npm", "pkg", AdvR("OSV-other", "pkg", "1.5.0", SeverityLevel.High, ["CVE-2024-1"], introduced: "1.1.0"));
+        // 1.0.0 is affected by GHSA-old; 1.1.0 only by OSV-other, which names the same CVE: not a new problem.
+        var rep = await new DependencyAnalyzer(db).AnalyzeAsync(Set(Npm("pkg", "1.0.0")), Set(Npm("pkg", "1.1.0")), CancellationToken.None);
+        var v = Assert.Single(rep.Vulnerable);
+        Assert.Equal(PackageStatus.Existing, v.Status);
+    }
+
+    [Fact]
+    public async Task Records_sharing_an_alias_are_one_advisory_with_the_worst_severity_and_all_ids()
+    {
+        var db = new FakeAdvisories()
+            .Add("npm", "pkg", AdvR("GHSA-aaaa", "pkg", "1.2.0", SeverityLevel.Medium, ["CVE-2024-9"]))
+            .Add("npm", "pkg", AdvR("OSV-bbbb", "pkg", "1.3.0", SeverityLevel.Critical, ["CVE-2024-9", "PYSEC-1"]))
+            .Add("npm", "pkg", AdvR("GHSA-cccc", "pkg", "1.4.0", SeverityLevel.Low, ["PYSEC-1"])) // chained through PYSEC-1
+            .Add("npm", "pkg", AdvR("GHSA-zzzz", "pkg", "1.9.0", SeverityLevel.Low));
+        var rep = await new DependencyAnalyzer(db).AnalyzeAsync(PackageSet.Empty, Set(Npm("pkg", "1.0.0")), CancellationToken.None);
+        var v = Assert.Single(rep.Vulnerable);
+        Assert.Equal(2, v.Advisories.Count);
+        var merged = v.Advisories[0];
+        Assert.Equal("OSV-bbbb", merged.Id);
+        Assert.Equal(["GHSA-aaaa", "GHSA-cccc", "OSV-bbbb"], merged.AllIds);
+        Assert.Equal(["CVE-2024-9"], merged.Cves);
+        Assert.Equal(SeverityLevel.Critical, merged.Severity);
+        Assert.Equal("1.9.0", v.FixedVersion);
+    }
+
+    [Fact]
+    public async Task Not_checked_items_that_were_already_there_in_the_base_commit_are_flagged()
+    {
+        var db = new FakeAdvisories().Present("npm");
+        var baseFiles = new MemBlobSource(new Dictionary<string, string>
+        {
+            ["yarn.lock"] = "garbage\n",
+            ["web/package-lock.json"] = "{\"lockfileVersion\":1,\"dependencies\":{\"g\":{\"version\":\"git+https://x/g.git#1\"}}}",
+        });
+        var head = new MemBlobSource(new Dictionary<string, string>
+        {
+            ["yarn.lock"] = "\n\ngarbage\n", // same problem, different line number
+            ["web/package-lock.json"] = "{\"lockfileVersion\":1,\"dependencies\":{\"g\":{\"version\":\"git+https://x/g.git#1\"},\"h\":{\"version\":\"file:../h\"}}}",
+        });
+        var rep = await new DependencyScanService(new PackageSetBuilder(), new DependencyAnalyzer(db)).ScanAsync(baseFiles, head, CancellationToken.None);
+        Assert.True(rep.NotChecked.Single(n => n.File == "yarn.lock").InBase);
+        Assert.True(rep.NotChecked.Single(n => n.Package == "g").InBase);
+        Assert.False(rep.NotChecked.Single(n => n.Package == "h").InBase);
+    }
+
+    [Fact]
+    public async Task Unevaluable_advisories_for_a_version_already_in_base_are_flagged_too()
+    {
+        var gitOnly = FakeAdvisories.Adv("G", "Go", "example.com/m", "abc", type: "GIT") with
+        { Affected = [new AffectedEntry("Go", "example.com/m", [new AffectedRange("GIT", [new RangeEvent("introduced", "0"), new RangeEvent("fixed", "abc")])], [])] };
+        var db = new FakeAdvisories().Add("Go", "example.com/m", gitOnly);
+        var same = Set(new PackageRef("Go", "example.com/m", "v1.0.0", "go.mod", 1));
+        var rep = await new DependencyAnalyzer(db).AnalyzeAsync(same, same, CancellationToken.None);
+        Assert.True(Assert.Single(rep.NotChecked).InBase);
+        var changed = await new DependencyAnalyzer(db).AnalyzeAsync(same, Set(new PackageRef("Go", "example.com/m", "v1.0.1", "go.mod", 1)), CancellationToken.None);
+        Assert.False(Assert.Single(changed.NotChecked).InBase);
+    }
+
     [Fact]
     public async Task Hitting_the_manifest_cap_on_the_base_commit_still_lets_new_packages_gate()
     {

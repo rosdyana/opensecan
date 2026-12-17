@@ -15,6 +15,13 @@ public sealed record AdvisoryRecord(
     IReadOnlyList<AffectedEntry> Affected)
 {
     public IEnumerable<string> Cves => Aliases.Where(a => a.StartsWith("CVE-", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Malicious-package advisories (OSSF "MAL-" ids, possibly as an alias). The package itself is the problem; there is no safe version to upgrade to.</summary>
+    public bool IsMalicious => Id.StartsWith("MAL-", StringComparison.OrdinalIgnoreCase) || Aliases.Any(a => a.StartsWith("MAL-", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A malicious package is always critical and known, whatever severity data the feed has (usually none).</summary>
+    public AdvisoryRecord WithMaliciousSeverity() =>
+        IsMalicious && (Severity != SeverityLevel.Critical || !SeverityKnown) ? this with { Severity = SeverityLevel.Critical, SeverityKnown = true } : this;
 }
 
 public enum MatchResult { NotAffected, Affected, Unknown }
@@ -234,7 +241,7 @@ public static class OsvRecordParser
             var summary = Str(root, "summary") ?? "";
             if (summary.Length > 500) summary = summary[..500];
             var modified = Str(root, "modified") ?? "";
-            var rec = new AdvisoryRecord(id, aliases, summary, best ?? SeverityLevel.Medium, best is not null, bestScore, affected);
+            var rec = new AdvisoryRecord(id, aliases, summary, best ?? SeverityLevel.Medium, best is not null, bestScore, affected).WithMaliciousSeverity();
             return new(rec, withdrawn, modified);
         }
         catch (JsonException) { malformed = true; return null; }

@@ -45,7 +45,11 @@ public enum DependencyKind { Unknown, Direct, Transitive, Dev }
 public sealed record PackageRef(string Ecosystem, string Name, string Version, string File, int Line = 0, DependencyKind Kind = DependencyKind.Unknown);
 
 /// <summary>Something that could not be checked, with a reason. Never silently dropped. File, Package and Reason come from untrusted input.</summary>
-public sealed record NotCheckedItem(string File, string Reason, string? Ecosystem = null, string? Package = null, string? Version = null);
+public sealed record NotCheckedItem(string File, string Reason, string? Ecosystem = null, string? Package = null, string? Version = null)
+{
+    /// <summary>Set by the analyzer: the same item (same file, package and reason) was already the case in the base commit, so it is not news.</summary>
+    public bool InBase { get; init; }
+}
 
 /// <summary>Result of parsing one file.</summary>
 public sealed class ParseResult
@@ -104,4 +108,30 @@ public sealed class ParseLimits
     public int MaxLineChars { get; init; } = 256 * 1024;
     public int MaxNameChars { get; init; } = 1024;
     public static ParseLimits Default { get; } = new();
+}
+
+/// <summary>npm version fields: resolves "npm:real-name@1.2.3" aliases and rejects git, tarball and file references.</summary>
+internal static class NpmVersions
+{
+    /// <returns>false with a reason when the entry cannot be checked against registry advisories.</returns>
+    public static bool TryResolve(string name, string version, out string realName, out string realVersion, out string? reason)
+    {
+        realName = name;
+        realVersion = version;
+        reason = null;
+        if (version.StartsWith("npm:", StringComparison.Ordinal))
+        {
+            var rest = version[4..];
+            var at = rest.LastIndexOf('@');
+            if (at <= 0 || at == rest.Length - 1) { reason = "aliased package (npm: alias) without a readable real name and version"; return false; }
+            realName = rest[..at];
+            realVersion = rest[(at + 1)..];
+        }
+        if (realVersion.Length == 0 || realVersion.Contains(':', StringComparison.Ordinal) || realVersion.Contains('/', StringComparison.Ordinal) || realVersion.Any(char.IsWhiteSpace))
+        {
+            reason = "version is a git, tarball or file reference, not a registry version";
+            return false;
+        }
+        return true;
+    }
 }

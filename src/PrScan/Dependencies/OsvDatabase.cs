@@ -134,7 +134,7 @@ public sealed class OsvDatabase : IAdvisorySource, IDisposable
                     list.Add(new AdvisoryRecord(
                         r.GetString(0), JsonSerializer.Deserialize<List<string>>(r.GetString(5)) ?? [], r.GetString(1),
                         (SeverityLevel)r.GetInt32(2), r.GetInt32(3) == 1, r.IsDBNull(4) ? null : r.GetDouble(4),
-                        OsvRecordParser.DeserializeAffected(r.GetString(6))));
+                        OsvRecordParser.DeserializeAffected(r.GetString(6))).WithMaliciousSeverity());
                 }
                 if (list is not null) result[key] = list;
             }

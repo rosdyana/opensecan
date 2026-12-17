@@ -138,8 +138,10 @@ public class DependencyOsvTests
         Assert.True(ghsa.SeverityKnown);
         Assert.Equal(7.3, ghsa.Score);
         var mal = Assert.Single(found.ByNameKey["vspropertypages"]);
-        Assert.Equal(SeverityLevel.Medium, mal.Severity);
-        Assert.False(mal.SeverityKnown); // unknown severity is medium, and says so
+        Assert.Equal(SeverityLevel.Critical, mal.Severity); // a malicious package is always critical, with or without feed severity
+        Assert.True(mal.SeverityKnown);
+        Assert.True(mal.IsMalicious);
+        Assert.False(ghsa.IsMalicious);
         Assert.False(found.ByNameKey.ContainsKey("gone.pkg"));
         Assert.Equal(MatchResult.Affected, AdvisoryMatcher.Evaluate(ghsa, "NuGet", "Snowflake.Data", "2.0.17"));
         Assert.Equal(MatchResult.NotAffected, AdvisoryMatcher.Evaluate(ghsa, "NuGet", "Snowflake.Data", "2.0.18"));

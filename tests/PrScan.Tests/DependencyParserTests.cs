@@ -130,8 +130,8 @@ public class DependencyParserTests
               version: 4.2.3
               resolution: "string-width@npm:4.2.3"
             """), "yarn.lock");
-        Assert.Equal("lodash@4.17.21", Pk(r));
-        Assert.Contains(r.NotChecked, n => n.Package == "strip");
+        Assert.Equal("lodash@4.17.21,string-width@4.2.3", Pk(r)); // the alias resolves to the real package
+        Assert.Empty(r.NotChecked);
     }
 
     [Fact]
@@ -607,6 +607,54 @@ public class DependencyParserTests
         var r = TextLockParsers.ParseYarnLock(S(crlf), "yarn.lock");
         Assert.Equal("lodash@4.17.11,left-pad@1.3.0", Pk(r));
         Assert.Equal(6, r.Packages[1].Line);
+    }
+
+    [Fact]
+    public void Npm_aliases_resolve_to_the_real_name_and_non_registry_versions_are_not_checked()
+    {
+        var v1 = JsonLockParsers.ParsePackageLock(S("""
+            { "lockfileVersion": 1, "dependencies": {
+                "my-alias": { "version": "npm:real-name@1.2.3" },
+                "@s/alias": { "version": "npm:@scope/real@2.0.0" },
+                "gitdep": { "version": "git+https://github.com/u/r.git#abc123" },
+                "tar": { "version": "https://registry.npmjs.org/tar/-/tar-1.0.0.tgz" },
+                "local": { "version": "file:../local" },
+                "broken": { "version": "npm:nothing" },
+                "plain": { "version": "1.0.0" } } }
+            """), "package-lock.json");
+        Assert.Equal("real-name@1.2.3,@scope/real@2.0.0,plain@1.0.0", Pk(v1));
+        Assert.Equal(["gitdep", "tar", "local", "broken"], v1.NotChecked.Select(n => n.Package));
+        Assert.Contains("git, tarball or file", v1.NotChecked[0].Reason, StringComparison.Ordinal);
+
+        var v3 = JsonLockParsers.ParsePackageLock(S("""
+            { "lockfileVersion": 3, "packages": {
+                "node_modules/a": { "name": "real-a", "version": "1.0.0" },
+                "node_modules/b": { "version": "npm:real-b@3.1.0" },
+                "node_modules/c": { "version": "git+ssh://git@github.com/u/c.git#abc" },
+                "node_modules/d": { "version": "https://example.com/d.tgz" } } }
+            """), "package-lock.json");
+        Assert.Equal("real-a@1.0.0,real-b@3.1.0", Pk(v3));
+        Assert.Equal(2, v3.NotChecked.Count);
+    }
+
+    [Fact]
+    public void Yarn_classic_alias_uses_the_resolved_url_and_git_versions_are_not_checked()
+    {
+        var r = TextLockParsers.ParseYarnLock(S("""
+            # yarn lockfile v1
+
+            "strip@npm:string-width@^4.0.0":
+              version "4.2.3"
+              resolved "https://registry.yarnpkg.com/string-width/-/string-width-4.2.3.tgz#abc"
+
+            "weird@npm:@a/b@^1.0.0":
+              version "1.1.0"
+
+            gitpkg@github:user/repo:
+              version "github:user/repo#abc"
+            """), "yarn.lock");
+        Assert.Equal("string-width@4.2.3", Pk(r));
+        Assert.Equal(2, r.NotChecked.Count);
     }
 
     [Fact]
