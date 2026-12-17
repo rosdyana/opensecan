@@ -13,7 +13,7 @@ namespace PrScan.Scanners;
 public sealed class SizeScanner : IScanner
 {
     public const string ScannerId = "size";
-    private const int MinAddedForFunction = 10, MinGrowthForFile = 10, MaxDuplicateWindows = 2_000_000, MaxPerFile = 20;
+    private const int MinAddedForFunction = 10, MinGrowthForFile = 10, MaxDuplicateWindows = 2_000_000, MaxPerFile = 20, MaxStackDepth = 1000, MaxHeaderChars = 200;
 
     public string Id => ScannerId;
     public string Label => "size checks";
@@ -61,7 +61,15 @@ public sealed class SizeScanner : IScanner
                         "Split the file by responsibility into smaller files.", "file", lf));
             }
 
-            if (kind == 'b') FindBraceBlocks(f.Path, lf, o.SizeMaxFunctionLines, o.SizeMaxNesting, here, ct);
+            if (kind == 'b')
+            {
+                if (!FindBraceBlocks(f.Path, lf, o.SizeMaxFunctionLines, o.SizeMaxNesting, here, ct))
+                {
+                    // Nesting beyond the limit: the rest of the file's blocks were not analyzed, so findings in it must stay open.
+                    unscanned.Add(f.Path);
+                    skipped.Add(new Skipped(f.Path, $"size checks: blocks are nested more than {MaxStackDepth} levels deep; function and nesting checks stopped here"));
+                }
+            }
             else if (kind == 'p') FindPythonBlocks(f.Path, lf, o.SizeMaxFunctionLines, o.SizeMaxNesting, here, ct);
 
             FindDuplicates(f.Path, lf, o.SizeDuplicateLines, windows, here, ref windowCap, ct);
@@ -70,6 +78,14 @@ public sealed class SizeScanner : IScanner
             findings.AddRange(FindingCap.Apply(f.Path, "size", here, MaxPerFile, skipped, unscanned));
         }
         return new ScannerResult(findings, unscanned, skipped);
+    }
+
+    /// <summary>pre[l] = number of added lines among lines 1..l (1-based), so any span is counted in O(1).</summary>
+    private static int[] AddedPrefix(LoadedFile lf)
+    {
+        var pre = new int[lf.Lines.Length + 1];
+        for (var l = 1; l <= lf.Lines.Length; l++) pre[l] = pre[l - 1] + (lf.IsAdded(l) ? 1 : 0);
+        return pre;
     }
 
     private static int FirstAdded(LoadedFile lf, int from, int to)
@@ -108,9 +124,12 @@ public sealed class SizeScanner : IScanner
 
     private sealed record Frame(int Line, bool IsFunction, string Header);
 
-    private static void FindBraceBlocks(string path, LoadedFile lf, int maxFunction, int maxNesting, List<ScannerFinding> into, CancellationToken ct)
+    /// <summary>Returns false when the analysis stopped early because blocks were nested too deeply.</summary>
+    internal static bool FindBraceBlocks(string path, LoadedFile lf, int maxFunction, int maxNesting, List<ScannerFinding> into, CancellationToken ct)
     {
         var code = Skeleton(lf.Lines);
+        var pre = AddedPrefix(lf);
+        var work = 0;
         List<Frame> stack = [];
         var outer = -1;
         var nestingReported = false;
@@ -120,10 +139,16 @@ public sealed class SizeScanner : IScanner
             var text = code[i];
             for (var c = 0; c < text.Length; c++)
             {
+                if ((++work & 4095) == 0) ct.ThrowIfCancellationRequested();
                 if (text[c] == '{')
                 {
-                    var header = text[..c].Trim();
-                    for (var back = 1; header.Length == 0 && back <= 2 && i - back >= 0; back++) header = code[i - back].Trim();
+                    if (stack.Count >= MaxStackDepth) return false;
+                    var header = text[Math.Max(0, c - MaxHeaderChars)..c].Trim();
+                    for (var back = 1; header.Length == 0 && back <= 2 && i - back >= 0; back++)
+                    {
+                        var prev = code[i - back];
+                        header = prev[Math.Max(0, prev.Length - MaxHeaderChars)..].Trim();
+                    }
                     var fn = LooksLikeFunction(header);
                     var depth = outer < 0 ? 0 : stack.Count - outer;
                     stack.Add(new Frame(i, fn, header));
@@ -141,11 +166,12 @@ public sealed class SizeScanner : IScanner
                 {
                     var f = stack[^1];
                     stack.RemoveAt(stack.Count - 1);
-                    if (f.IsFunction) ReportFunction(path, lf, f.Line + 1, i + 1, f.Header, maxFunction, into);
+                    if (f.IsFunction) ReportFunction(path, lf, pre, f.Line + 1, i + 1, f.Header, maxFunction, into);
                     if (stack.Count == outer) outer = -1;
                 }
             }
         }
+        return true;
     }
 
     private static bool LooksLikeFunction(string header)
@@ -155,15 +181,21 @@ public sealed class SizeScanner : IScanner
         return !(m.Success && NotFunction.Contains(m.Groups["w"].Value));
     }
 
-    private static void ReportFunction(string path, LoadedFile lf, int start, int end, string header, int max, List<ScannerFinding> into)
+    private static void ReportFunction(string path, LoadedFile lf, int[] pre, int start, int end, string header, int max, List<ScannerFinding> into)
     {
         var len = end - start + 1;
         if (len <= max) return;
-        var added = 0;
-        for (var l = start; l <= end; l++) if (lf.IsAdded(l)) added++;
+        var added = pre[end] - pre[start - 1];
         if (added < MinAddedForFunction) return;
-        var line = lf.IsAdded(start) ? start : FirstAdded(lf, start, end);
-        if (line == 0) return;
+        int line;
+        if (lf.IsAdded(start)) line = start;
+        else
+        {
+            // First l in [start, end] whose prefix count exceeds the count before start.
+            int lo = start, hi = end;
+            while (lo < hi) { var mid = (lo + hi) >>> 1; if (pre[mid] > pre[start - 1]) hi = mid; else lo = mid + 1; }
+            line = lo;
+        }
         into.Add(Make(path, line, "size-long-function", "medium", $"Function is {len} lines long (limit {max})",
             $"This function has {len} lines and this pull request adds {added} of them. Long functions do several things at once and are hard to test.",
             "Split the function into smaller functions with one job each.", "fn:" + Anchoring.NormalizeLine(Cut(header)), lf));
@@ -183,34 +215,56 @@ public sealed class SizeScanner : IScanner
         return w;
     }
 
-    private static void FindPythonBlocks(string path, LoadedFile lf, int maxFunction, int maxNesting, List<ScannerFinding> into, CancellationToken ct)
+    internal static void FindPythonBlocks(string path, LoadedFile lf, int maxFunction, int maxNesting, List<ScannerFinding> into, CancellationToken ct)
     {
         var code = FileKinds.StripComments(lf.Lines, CommentStyle.Hash);
+        var pre = AddedPrefix(lf);
+        var blank = new bool[code.Length];
+        var indents = new int[code.Length];
+        for (var i = 0; i < code.Length; i++)
+        {
+            if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
+            blank[i] = code[i].Trim().Length == 0;
+            if (!blank[i]) indents[i] = Indent(code[i]);
+        }
+
+        // One pass: a def's block ends at the last non-blank line before the first later non-blank line that is not indented deeper than it.
+        var ends = new int[code.Length];
+        var units = new int[code.Length];
+        Stack<int> open = [];
+        var lastNonBlank = -1;
+        var justOpened = -1;
+        for (var j = 0; j < code.Length; j++)
+        {
+            if ((j & 255) == 0) ct.ThrowIfCancellationRequested();
+            if (blank[j]) continue;
+            var ind = indents[j];
+            if (justOpened >= 0 && ind > indents[justOpened]) units[justOpened] = ind - indents[justOpened];
+            justOpened = -1;
+            while (open.Count > 0 && indents[open.Peek()] >= ind) ends[open.Pop()] = lastNonBlank;
+            if (PythonDef.IsMatch(code[j])) { open.Push(j); justOpened = j; }
+            lastNonBlank = j;
+        }
+        while (open.Count > 0) ends[open.Pop()] = lastNonBlank;
+
         var coveredUntil = -1;
         for (var i = 0; i < code.Length; i++)
         {
             if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
-            if (!PythonDef.IsMatch(code[i])) continue;
-            var indent = Indent(code[i]);
-            var end = i;
-            var unit = 0;
-            for (var j = i + 1; j < code.Length; j++)
-            {
-                if (code[j].Trim().Length == 0) continue;
-                var ind = Indent(code[j]);
-                if (ind <= indent) break;
-                if (unit == 0) unit = ind - indent;
-                end = j;
-            }
-            ReportFunction(path, lf, i + 1, end + 1, code[i].Trim(), maxFunction, into);
+            if (blank[i] || !PythonDef.IsMatch(code[i])) continue;
+            var indent = indents[i];
+            var end = ends[i];
+            var unit = units[i];
+            ReportFunction(path, lf, pre, i + 1, end + 1, code[i].Trim(), maxFunction, into);
             if (i > coveredUntil && unit > 0)
             {
                 // Nesting is judged once per outermost function.
                 coveredUntil = end;
                 for (var k = i + 1; k <= end; k++)
                 {
-                    if (code[k].Trim().Length == 0) continue;
-                    var depth = (Indent(code[k]) - indent) / unit - 1;
+                    if ((k & 255) == 0) ct.ThrowIfCancellationRequested();
+                    if (blank[k]) continue;
+                    var depth = (indents[k] - indent) / unit - 1;
                     if (depth > maxNesting && lf.IsAdded(k + 1))
                     {
                         into.Add(Make(path, k + 1, "size-deep-nesting", "low", $"Code is nested {depth} levels deep (limit {maxNesting})",
