@@ -10,8 +10,8 @@ Technical details are in [DESIGN.md](DESIGN.md).
 
 | Stage | Content | Features | State |
 |---|---|---|---|
-| A | Scan engine: queue, Azure DevOps, Git, AI providers, comments, status | F1-F23, F30-F32, F54-F58 | In progress |
-| A2 | Smart scan, built-in scanners, quality and slop rules, AI extras | F59-F76, F80-F84 | Next |
+| A | Scan engine: queue, Azure DevOps, Git, AI providers, comments, status | F1-F23, F30-F32, F54-F58 | Done, tested on simulated servers only |
+| A2 | Smart scan, built-in scanners, quality and slop rules, AI extras | F59-F76, F80-F84 | In progress |
 | B | Sign-in, roles, web pages, IIS install | F24-F29, F33, F51-F53, F77-F79 | |
 | C | First run on the real server, in trial mode | Checklist below | |
 | M2 | MCP server and `/fix-pr` | F43-F50 | |
@@ -47,34 +47,34 @@ A feature is ticked only after its code is reviewed and its tests pass.
 ### Milestone 1: the app
 
 **Trigger and queue**
-- [ ] F1 Service hook endpoint for PR created and updated, protected by a secret
-- [ ] F2 Polling fallback, interval configurable
-- [ ] F3 Hook payload is only a hint; the PR is always re-read from Azure DevOps
-- [ ] F4 Durable job queue: survives restarts, one active scan per PR, configurable parallel scans
-- [ ] F5 A new push cancels the older scan of that PR
-- [ ] F6 Draft PRs skipped by default (configurable)
-- [ ] F7 Repo allowlist: only listed projects/repos are scanned
+- [x] F1 Service hook endpoint for PR created and updated, protected by a secret
+- [x] F2 Polling fallback, interval configurable
+- [x] F3 Hook payload is only a hint; the PR is always re-read from Azure DevOps
+- [x] F4 Durable job queue: survives restarts, one active scan per PR, configurable parallel scans
+- [x] F5 A new push cancels the older scan of that PR
+- [x] F6 Draft PRs skipped by default (configurable)
+- [x] F7 Repo allowlist: only listed projects/repos are scanned
 
 **AI scan**
-- [ ] F8 Reviews changed code for bugs, security, performance and maintainability
-- [ ] F9 The AI can read related code through three tools: read file, search, list folder; all locked to the scanned commit of that repo
-- [ ] F10 Each finding has severity, category, file, line, explanation and suggested fix
-- [ ] F11 Findings are validated against a fixed schema and the real diff
-- [ ] F12 The AI skips lock files, generated files and binaries; the report lists what was skipped (the dependency
+- [x] F8 Reviews changed code for bugs, security, performance and maintainability
+- [x] F9 The AI can read related code through three tools: read file, search, list folder; all locked to the scanned commit of that repo
+- [x] F10 Each finding has severity, category, file, line, explanation and suggested fix
+- [x] F11 Findings are validated against a fixed schema and the real diff
+- [x] F12 The AI skips lock files, generated files and binaries; the report lists what was skipped (the dependency
   scanner still reads lock files)
-- [ ] F13 Limits per scan: diff size, tokens, tool calls and time
-- [ ] F14 PR text and code are treated as data, so instructions hidden in them are not followed
+- [x] F13 Limits per scan: diff size, tokens, tool calls and time
+- [x] F14 PR text and code are treated as data, so instructions hidden in them are not followed
 
 **Result in Azure DevOps**
-- [ ] F15 PR status: `pending`, `succeeded`, `failed` or `error`, linked to the report
-- [ ] F16 Configurable gate per repo; default: any critical or high finding fails, except quality findings (F75)
-- [ ] F17 Timeouts, oversized PRs and AI failures post `error`, never `succeeded`
-- [ ] F18 Inline comment on the exact changed line for each finding
-- [ ] F19 One summary comment: result, counts, report link
-- [ ] F20 Re-scan updates existing comments, no duplicates
-- [ ] F21 Comment threads are resolved when the finding is fixed
-- [ ] F22 A thread closed by a person as "won't fix" or "by design" stays closed and stops counting in the gate
-- [ ] F23 Results for an outdated commit are never posted
+- [x] F15 PR status: `pending`, `succeeded`, `failed` or `error`, linked to the report
+- [x] F16 Configurable gate per repo; default: any critical or high finding fails, except quality findings (F75)
+- [x] F17 Timeouts, oversized PRs and AI failures post `error`, never `succeeded`
+- [x] F18 Inline comment on the exact changed line for each finding
+- [x] F19 One summary comment: result, counts, report link
+- [x] F20 Re-scan updates existing comments, no duplicates
+- [x] F21 Comment threads are resolved when the finding is fixed
+- [x] F22 A thread closed by a person as "won't fix" or "by design" stays closed and stops counting in the gate
+- [x] F23 Results for an outdated commit are never posted
 - [ ] F24 Merge blocking through a required-status branch policy (set in Azure DevOps)
 
 **Web app**
@@ -100,11 +100,11 @@ A feature is ticked only after its code is reviewed and its tests pass.
 | Repos, gate, provider settings, health, audit log | | | yes |
 
 **AI providers**
-- [ ] F54 Provider interface with two implementations: Foundry and OpenAI-compatible (`/v1/chat/completions` with tool calls)
-- [ ] F55 Default provider, with an override per repo, so sensitive repos can stay on the local LLM
-- [ ] F56 No silent fallback between providers: a failed local scan posts `error` and never sends code to the cloud
-- [ ] F57 Per-provider context size, output limit and timeout; large PRs are reviewed in batches that fit
-- [ ] F58 The report shows which provider and model produced it
+- [x] F54 Provider interface with two implementations: Foundry and OpenAI-compatible (`/v1/chat/completions` with tool calls)
+- [x] F55 Default provider, with an override per repo, so sensitive repos can stay on the local LLM
+- [x] F56 No silent fallback between providers: a failed local scan posts `error` and never sends code to the cloud
+- [x] F57 Per-provider context size, output limit and timeout; large PRs are reviewed in batches that fit
+- [x] F58 The report shows which provider and model produced it
 
 **Built-in scanners (no AI)**
 Run first, inside the app, with repeatable results. Nothing is sent anywhere.
@@ -153,9 +153,9 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
 - [ ] F71 Trial mode per repo: scans and comments, but the status never fails
 
 **Operations**
-- [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to any AI
-- [ ] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
-- [ ] F32 Interrupted scans are retried once on startup, then marked `error`
+- [x] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to any AI
+- [x] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
+- [x] F32 Interrupted scans are retried once on startup, then marked `error`
 - [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
 
 ### Milestone 2: MCP server for Claude Code

@@ -1,0 +1,65 @@
+using Microsoft.Extensions.Options;
+
+namespace PrScan.Options;
+
+/// <summary>Messages name the setting and never include a secret value.</summary>
+public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
+{
+    public static readonly string[] Efforts = ["low", "medium", "high", "xhigh", "max"];
+
+    public ValidateOptionsResult Validate(string? name, PrScanOptions o)
+    {
+        List<string> e = [];
+        void Need(bool ok, string msg) { if (!ok) e.Add(msg); }
+        static bool Abs(string? s, out Uri u) => Uri.TryCreate(s, UriKind.Absolute, out u!);
+
+        Need(Abs(o.PublicBaseUrl, out var pub) && pub.Scheme == Uri.UriSchemeHttps, "PrScan:PublicBaseUrl must be an absolute https URL");
+        Need(!string.IsNullOrWhiteSpace(o.DataDirectory) && Path.IsPathRooted(o.DataDirectory), "PrScan:DataDirectory must be an absolute path");
+
+        var a = o.Ado;
+        Need(Abs(a.CollectionUrl, out var col) && col.Scheme == Uri.UriSchemeHttps && col.UserInfo.Length == 0,
+            "PrScan:Ado:CollectionUrl must be an absolute https URL without credentials");
+        Need(!string.IsNullOrWhiteSpace(a.Pat), "PrScan:Ado:Pat is required");
+        Need(!string.IsNullOrWhiteSpace(a.ApiVersion), "PrScan:Ado:ApiVersion is required");
+        Need(!string.IsNullOrWhiteSpace(a.HookUser), "PrScan:Ado:HookUser is required");
+        Need(a.HookPassword.Length >= 16, "PrScan:Ado:HookPassword must be at least 16 characters");
+        Need(a.PollSeconds >= 0, "PrScan:Ado:PollSeconds must be 0 or more");
+
+        var s = o.Scan;
+        Need(s.MaxParallel is >= 1 and <= 16, "PrScan:Scan:MaxParallel must be 1..16");
+        Need(s.TimeoutMinutes >= 1, "PrScan:Scan:TimeoutMinutes must be at least 1");
+        Need(s.MaxDiffTokens >= 1000, "PrScan:Scan:MaxDiffTokens must be at least 1000");
+        Need(s.MaxToolCalls >= 1, "PrScan:Scan:MaxToolCalls must be at least 1");
+        Need(s.MaxTotalTokens >= 1000, "PrScan:Scan:MaxTotalTokens must be at least 1000");
+        Need(s.RetentionDays >= 1, "PrScan:Scan:RetentionDays must be at least 1");
+
+        Need(o.Providers.Count > 0, "PrScan:Providers needs at least one provider");
+        Need(o.Providers.ContainsKey(o.DefaultProvider ?? ""), "PrScan:DefaultProvider must name an entry of PrScan:Providers");
+        foreach (var (pn, p) in o.Providers)
+        {
+            var k = $"PrScan:Providers:{pn}";
+            Need(Abs(p.BaseUrl, out var bu) || string.IsNullOrEmpty(p.BaseUrl), $"{k}:BaseUrl must be an absolute URL");
+            Need(!string.IsNullOrWhiteSpace(p.Model), $"{k}:Model is required");
+            Need(p.ContextTokens >= 4000, $"{k}:ContextTokens must be at least 4000");
+            Need(p.MaxOutputTokens >= 256 && p.MaxOutputTokens < p.ContextTokens, $"{k}:MaxOutputTokens must be 256 and below ContextTokens");
+            Need(Efforts.Contains(p.Effort ?? "", StringComparer.OrdinalIgnoreCase), $"{k}:Effort must be one of: {string.Join(", ", Efforts)}");
+            Need(p.RequestTimeoutSeconds >= 1, $"{k}:RequestTimeoutSeconds must be at least 1");
+            switch (p.Type)
+            {
+                case "Foundry":
+                    Need(!string.IsNullOrWhiteSpace(p.ApiKey), $"{k}:ApiKey is required for Foundry");
+                    Need(!string.IsNullOrWhiteSpace(p.Resource) || !string.IsNullOrWhiteSpace(p.BaseUrl), $"{k}: Foundry needs Resource or BaseUrl");
+                    // The API key travels in a header, so plain http is only acceptable for the OpenAI type.
+                    Need(string.IsNullOrEmpty(p.BaseUrl) || (bu is not null && bu.Scheme == Uri.UriSchemeHttps), $"{k}:BaseUrl must be https for Foundry");
+                    break;
+                case "OpenAI":
+                    Need(bu is not null && (bu.Scheme is "http" or "https"), $"{k}:BaseUrl is required for OpenAI and must be http or https");
+                    break;
+                default:
+                    e.Add($"{k}:Type must be Foundry or OpenAI");
+                    break;
+            }
+        }
+        return e.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(e);
+    }
+}

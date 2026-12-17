@@ -1,0 +1,69 @@
+namespace PrScan.Options;
+
+public sealed class PrScanOptions
+{
+    public const string Section = "PrScan";
+
+    public string PublicBaseUrl { get; set; } = "";
+    public string DataDirectory { get; set; } = "";
+    public AdoOptions Ado { get; set; } = new();
+    public ScanOptions Scan { get; set; } = new();
+    public string DefaultProvider { get; set; } = "";
+    public Dictionary<string, ProviderOptions> Providers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public EntraOptions Entra { get; set; } = new();
+}
+
+public sealed class AdoOptions
+{
+    public string CollectionUrl { get; set; } = "";
+    public string Pat { get; set; } = "";
+    public string ApiVersion { get; set; } = "7.1";
+    public string HookUser { get; set; } = "";
+    public string HookPassword { get; set; } = "";
+    public int PollSeconds { get; set; } = 30;
+    public int RetryBaseDelayMs { get; set; } = 500;
+}
+
+public sealed class ScanOptions
+{
+    public static readonly string[] DefaultSkipGlobs =
+    [
+        "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "packages.lock.json", "composer.lock", "Cargo.lock",
+        "go.sum", "poetry.lock", "Gemfile.lock", "*.lock",
+        "*.min.js", "*.min.css", "*.map",
+        "*.g.cs", "*.g.i.cs", "*.Designer.cs", "*.generated.*", "*.pb.go",
+        "**/node_modules/**", "**/vendor/**", "**/bin/**", "**/obj/**", "**/dist/**",
+    ];
+
+    public int MaxParallel { get; set; } = 2;
+    public int TimeoutMinutes { get; set; } = 20;
+    public int MaxDiffTokens { get; set; } = 200_000;
+    public int MaxToolCalls { get; set; } = 60;
+    public long MaxTotalTokens { get; set; } = 2_000_000;
+    public int RetentionDays { get; set; } = 180;
+    /// <summary>When set, replaces the defaults completely (the configuration binder would otherwise append).</summary>
+    public string[]? SkipGlobs { get; set; }
+    public string[] EffectiveSkipGlobs => SkipGlobs ?? DefaultSkipGlobs;
+}
+
+public sealed class ProviderOptions
+{
+    /// <summary>"Foundry" or "OpenAI".</summary>
+    public string Type { get; set; } = "";
+    public string? BaseUrl { get; set; }
+    public string? Resource { get; set; }
+    public string? ApiKey { get; set; }
+    public string Model { get; set; } = "";
+    public int ContextTokens { get; set; } = 100_000;
+    public int MaxOutputTokens { get; set; } = 16_000;
+    public int RequestTimeoutSeconds { get; set; } = 300;
+    public string Effort { get; set; } = "high";
+}
+
+/// <summary>Read by the sign-in stage; only bound here.</summary>
+public sealed class EntraOptions
+{
+    public string TenantId { get; set; } = "";
+    public string ClientId { get; set; } = "";
+    public string ClientSecret { get; set; } = "";
+}

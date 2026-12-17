@@ -1,0 +1,46 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{json,props,csproj,slnx,config,yml,yaml}]
+indent_size = 2
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace:warning
+dotnet_sort_system_directives_first = true
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_prefer_braces = when_multiline:suggestion
+dotnet_diagnostic.IDE0005.severity = warning
+dotnet_diagnostic.IDE0161.severity = warning
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA2007.severity = none
+
+
+# Server logs and messages are culture-neutral (Program sets InvariantCulture); CA1305 on every interpolated number is noise.
+[*.cs]
+dotnet_diagnostic.CA1305.severity = suggestion
+# Arguments in log calls are cheap values; guarding each call hurts readability.
+dotnet_diagnostic.CA1873.severity = suggestion
+# Domain names chosen on purpose.
+dotnet_diagnostic.CA1711.severity = suggestion
+
+# Test code: fake servers expose fields and strings on purpose.
+[tests/**.cs]
+dotnet_diagnostic.CA1051.severity = none
+dotnet_diagnostic.CA1310.severity = none
+dotnet_diagnostic.CA1816.severity = none
+dotnet_diagnostic.CA1861.severity = none
+dotnet_diagnostic.CA1822.severity = none
+dotnet_diagnostic.CA1001.severity = none
+dotnet_diagnostic.CA1859.severity = none
+dotnet_diagnostic.CA2000.severity = none
+dotnet_diagnostic.xUnit1051.severity = none
