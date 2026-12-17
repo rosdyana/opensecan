@@ -59,3 +59,6 @@ dl.grid dt { color: var(--muted); } dl.grid dd { margin: 0; overflow-wrap: anywh
 .notice { padding: .5rem .75rem; border: 1px solid var(--line); border-left: 4px solid var(--link); background: var(--panel); border-radius: 4px; }
 .notice.error { border-left-color: var(--bad); }
 .pager { display: flex; gap: 1rem; align-items: center; margin: 1rem 0; }
+.notice.warn { border-left-color: var(--warn); }
+fieldset { border: 1px solid var(--line); border-radius: 4px; padding: .5rem .75rem; display: flex; flex-direction: column; gap: .4rem; }
+.source { color: var(--muted); font-size: .9em; }

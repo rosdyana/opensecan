@@ -62,6 +62,7 @@ public class RoleMatrixTests(SharedPages shared) : IClassFixture<SharedPages>
             ($"/scans/{F.GoodScanId}/rescan", [Roles.Reviewer, Roles.Admin], []),
             ($"/admin/repos/{rid}", [Roles.Admin], settings),
             ("/admin/repos?handler=Refresh", [Roles.Admin], []),
+            ("/admin/health?handler=Update", [Roles.Admin], []),
         ];
         List<string> wrong = [];
         foreach (var who in Who)

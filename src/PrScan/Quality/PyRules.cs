@@ -480,6 +480,8 @@ internal sealed partial class PyRules
                 var bound = first;
                 if (IsName(k, "as") && IsKind(k + 1, TokKind.Ident)) { bound = k + 1; k += 2; }
                 else if (isFrom) bound = k - 1 > first ? first : first;
+                // A debugger import is reported by the code rule py-debugger-statement; the same line must not be reported twice.
+                if (!isFrom && Txt(first) is var mod && (mod.SequenceEqual("pdb") || mod.SequenceEqual("ipdb") || mod.SequenceEqual("pudb"))) continue;
                 binds.Add((Txt(bound).ToString(), _s[bound].Line, li));
             }
         }

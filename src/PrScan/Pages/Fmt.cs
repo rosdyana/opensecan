@@ -42,6 +42,9 @@ public static class Notices
         ["saved"] = "Settings saved.",
         ["nochange"] = "Nothing changed.",
         ["refreshed"] = "Repository list refreshed from Azure DevOps.",
+        ["osv-started"] = "Vulnerability database update started in the background. Reload this page to see the result.",
+        ["osv-running"] = "An update is already running.",
+        ["osv-off"] = "Vulnerability database updates are switched off (PrScan:Osv:Enabled is false and no LocalFolder is set).",
         ["refresh-failed"] = "Azure DevOps could not be reached.",
     };
 

@@ -101,6 +101,21 @@ Edit `<AppDir>\appsettings.Production.json` (the script created it from the exam
 
 Then recycle the pool: `Restart-WebAppPool PrScan`. Do not commit this file; keep it out of backups that other people can read.
 
+## 3b. Vulnerability database (dependency scanner)
+The dependency scanner checks libraries against a local copy of the OSV database. Without it, dependencies are **not checked**:
+the summary comment and the report say so, and the scan does not fail.
+
+- **Enable it:** set `PrScan:Osv:Enabled` to `true` (see the `Osv` section in `appsettings.Production.json`). The app downloads the
+  archives about once a day and swaps each database in only after it was validated. `Ecosystems` limits what is downloaded.
+- **Outgoing host:** HTTPS to `osv-vulnerabilities.storage.googleapis.com` (port 443). Redirects to other hosts are refused.
+- **Disk space** under `{DataDirectory}\osv`: npm about 70 MB and PyPI about 40 MB as a database, the other ecosystems less.
+  The npm download is about 225 MB and is a temporary file during the update, so keep at least 1 GB free.
+- **No internet access:** put the archives in a folder as `{Ecosystem}\all.zip` (for example `npm\all.zip`, `PyPI\all.zip`, taken from
+  `https://osv-vulnerabilities.storage.googleapis.com/{Ecosystem}/all.zip` on another machine) and set `PrScan:Osv:LocalFolder` to it.
+  Nothing is downloaded then; replace the zip files when you want newer data and use **Update vulnerability databases now** on the Health page.
+- **Check:** the Health page lists one item per ecosystem with its age and advisory count. Missing or older than `StaleAfterDays` is a
+  problem. With `Enabled` false and no `LocalFolder` it says "switched off", and the update button does nothing.
+
 ## 4. Bot account (Azure DevOps)
 
 Create a service account that can read the repositories you scan. Create a personal access token for it with

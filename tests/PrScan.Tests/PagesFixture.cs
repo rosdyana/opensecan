@@ -86,7 +86,7 @@ public sealed class PagesFixture : IAsyncDisposable
     public string EvilRepoId = "99999999-9999-4999-8999-999999999999";
 
     public static async Task<PagesFixture> CreateAsync(string environment = "Production", bool devSignIn = false, bool entra = true,
-        string? collectionUrl = null, bool fakeOidc = true, string? pathBase = null, bool adoThrows = false)
+        string? collectionUrl = null, bool fakeOidc = true, string? pathBase = null, bool adoThrows = false, Dictionary<string, string?>? extraConfig = null)
     {
         var f = new PagesFixture { H = await Harness.CreateAsync(standardRepo: false), Oidc = await FakeOidc.CreateAsync(), Env = environment };
         f.H.Ado.SourceCommit = new string('a', 40);
@@ -117,6 +117,7 @@ public sealed class PagesFixture : IAsyncDisposable
                     cfg["PrScan:Entra:ClientId"] = FakeOidc.ClientId;
                     cfg["PrScan:Entra:ClientSecret"] = FakeOidc.ClientSecret;
                 }
+                if (extraConfig is not null) foreach (var kv in extraConfig) cfg[kv.Key] = kv.Value;
                 c.AddInMemoryCollection(cfg);
             });
             b.ConfigureTestServices(s =>
