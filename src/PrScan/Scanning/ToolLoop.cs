@@ -99,12 +99,13 @@ public static class ToolLoop
                     continue;
                 }
 
-                if (!ReviewTools.IsResearch(call.Name)) slots[k] = Task.FromResult(new LlmToolResult(call.Id, $"unknown tool {call.Name}", true));
-                else if (lastContext >= limits.ContextTokens * SoftContextShare || !budget.TryTakeToolCall())
+                // Unknown tool names cost budget like any other call, so a model that keeps calling them is stopped.
+                if (lastContext >= limits.ContextTokens * SoftContextShare || !budget.TryTakeToolCall())
                 {
                     hitLimit = true;
                     slots[k] = Task.FromResult(new LlmToolResult(call.Id, "limit reached, submit now", true));
                 }
+                else if (!ReviewTools.IsResearch(call.Name)) slots[k] = Task.FromResult(new LlmToolResult(call.Id, $"unknown tool {call.Name}", true));
                 else
                 {
                     ranTool = true;

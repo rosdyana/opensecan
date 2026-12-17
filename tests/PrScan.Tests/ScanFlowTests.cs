@@ -418,6 +418,34 @@ public class ScanFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Read_file_cuts_long_lines_and_the_whole_result_at_64_KB()
+    {
+        H.PushFeature("long lines",
+            ("dist/one.min.js", new string('x', 1024 * 1024) + "\n"),
+            ("dist/many.min.js", string.Concat(Enumerable.Repeat(new string('y', 450) + "\n", 400))));
+        H.Llm.Script = (_, n) => n == 0
+            ? LlmReply.ToolCalls(("read_file", new { path = "dist/one.min.js" }), ("read_file", new { path = "dist/many.min.js" }))
+            : LlmReply.Submit("ok", []);
+        Assert.Equal("succeeded", (await H.ScanAsync()).Status);
+        var followUp = H.Llm.Decoded(1);
+        Assert.Contains("...[cut]", followUp);
+        Assert.Contains("[output cut at 64 KB]", followUp);
+        Assert.DoesNotContain(new string('x', 600), followUp);
+        Assert.True(followUp.Length < 2 * 64 * 1024 + 20_000, $"tool results were {followUp.Length} characters");
+    }
+
+    [Fact]
+    public async Task Unknown_tool_calls_count_against_the_tool_call_limit()
+    {
+        await H.DisposeAsync();
+        H = await Harness.CreateAsync(new() { ["PrScan:Scan:MaxToolCalls"] = "1" });
+        H.Llm.Script = (_, _) => LlmReply.ToolCalls(("no_such_tool", new { }));
+        var scan = await H.ScanAsync();
+        Assert.Equal("error", scan.Status);
+        Assert.InRange(H.Llm.Calls, 3, 5);
+    }
+
+    [Fact]
     public async Task Tool_call_limit_answers_submit_now()
     {
         await H.DisposeAsync();

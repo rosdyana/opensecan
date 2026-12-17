@@ -21,11 +21,13 @@ public sealed class OpenAiProvider : ILlmProvider, IDisposable
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromSeconds(o.RequestTimeoutSeconds),
+            MaxResponseContentBufferSize = MaxResponseBytes,
         };
         if (!string.IsNullOrEmpty(o.ApiKey)) _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", o.ApiKey);
     }
 
     private const int MaxRetries = 2;
+    private const int MaxResponseBytes = 8 * 1024 * 1024;
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
 
     /// <summary>Base of the exponential wait between retries when the server sends no Retry-After.</summary>
@@ -95,6 +97,21 @@ public sealed class OpenAiProvider : ILlmProvider, IDisposable
             return CallAsync(ct);
         }
 
+        private static async Task<string> ReadLimitedAsync(HttpContent content, CancellationToken ct)
+        {
+            if (content.Headers.ContentLength > MaxResponseBytes) throw new LlmException("the model server's answer was too large");
+            await using var stream = await content.ReadAsStreamAsync(ct);
+            using var ms = new MemoryStream();
+            var buf = new byte[16 * 1024];
+            int n;
+            while ((n = await stream.ReadAsync(buf, ct)) > 0)
+            {
+                if (ms.Length + n > MaxResponseBytes) throw new LlmException("the model server's answer was too large");
+                ms.Write(buf, 0, n);
+            }
+            return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+
         private async Task<LlmTurn> CallAsync(CancellationToken ct)
         {
             var body = new JsonObject
@@ -115,7 +132,7 @@ public sealed class OpenAiProvider : ILlmProvider, IDisposable
                     {
                         Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
                     };
-                    using var resp = await _p._http.SendAsync(req, ct);
+                    using var resp = await _p._http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
                     var code = (int)resp.StatusCode;
                     // Transient server answers are retried; timeouts and other errors are not.
                     if (code is 429 or 502 or 503 or 504 && attempt < MaxRetries)
@@ -124,7 +141,7 @@ public sealed class OpenAiProvider : ILlmProvider, IDisposable
                         continue;
                     }
                     if (!resp.IsSuccessStatusCode) throw new LlmException($"the model server answered {code}");
-                    text = await resp.Content.ReadAsStringAsync(ct);
+                    text = await ReadLimitedAsync(resp.Content, ct);
                     break;
                 }
                 catch (HttpRequestException) when (attempt < MaxRetries)
@@ -139,62 +156,69 @@ public sealed class OpenAiProvider : ILlmProvider, IDisposable
             JsonNode? root;
             try { root = JsonNode.Parse(text); }
             catch (JsonException) { throw new LlmException("the model server returned invalid JSON"); }
-            var choice = root?["choices"]?.AsArray().FirstOrDefault();
-            var msg = choice?["message"] as JsonObject ?? throw new LlmException("the model server returned no message");
-
-            // reasoning_content is ignored on purpose: it is not part of the answer.
-            var content = msg["content"] is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : "";
-            var refusal = msg["refusal"] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrEmpty(rs);
-
-            List<LlmToolCall> calls = [];
-            var echo = new JsonArray();
-            if (msg["tool_calls"] is JsonArray tcs)
-                foreach (var tc in tcs)
-                {
-                    var fn = tc?["function"];
-                    var name = fn?["name"]?.GetValue<string>() ?? "";
-                    var id = tc?["id"] is JsonValue iv && iv.TryGetValue<string>(out var s) && !string.IsNullOrEmpty(s) ? s : "call_" + Guid.NewGuid().ToString("N");
-                    var raw = fn?["arguments"] is JsonValue av && av.TryGetValue<string>(out var a) ? a : fn?["arguments"]?.ToJsonString() ?? "{}";
-                    string? error = null;
-                    JsonElement input = default;
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
-                        if (doc.RootElement.ValueKind != JsonValueKind.Object) error = "arguments must be a JSON object";
-                        else input = doc.RootElement.Clone();
-                    }
-                    catch (JsonException) { error = "arguments were not valid JSON; send a JSON object"; }
-                    calls.Add(new LlmToolCall(id, name, error is null ? input : JsonDocument.Parse("{}").RootElement.Clone(), error));
-                    // Invalid arguments are echoed as {} so the server accepts the history.
-                    echo.Add(new JsonObject
-                    {
-                        ["id"] = id, ["type"] = "function",
-                        ["function"] = new JsonObject { ["name"] = name, ["arguments"] = error is null ? raw : "{}" },
-                    });
-                }
-
-            var assistant = new JsonObject { ["role"] = "assistant", ["content"] = content.Length == 0 && calls.Count > 0 ? null : content };
-            if (echo.Count > 0) assistant["tool_calls"] = echo;
-            _messages.Add(assistant);
-
-            var finish = choice?["finish_reason"]?.GetValue<string>();
-            var stop = refusal || finish == "content_filter" ? LlmStop.Refusal
-                : calls.Count > 0 ? LlmStop.ToolUse
-                : finish == "length" ? LlmStop.MaxTokens
-                : finish is "stop" or null ? LlmStop.End
-                : LlmStop.Other;
-            if (finish == "length" && calls.Count > 0) stop = LlmStop.MaxTokens;
-
-            long inTok, outTok;
-            var usage = root?["usage"];
-            if (usage?["prompt_tokens"] is JsonValue pv && pv.TryGetValue<long>(out inTok) && usage?["completion_tokens"] is JsonValue ov && ov.TryGetValue<long>(out outTok)) { }
-            else
+            try
             {
-                // Tolerate servers without usage: estimate at 3 characters per token.
-                inTok = (_messages.ToJsonString().Length + 2) / 3;
-                outTok = (content.Length + echo.ToJsonString().Length + 2) / 3;
+                var choice = root?["choices"]?.AsArray().FirstOrDefault();
+                var msg = choice?["message"] as JsonObject ?? throw new LlmException("the model server returned no message");
+
+                // reasoning_content is ignored on purpose: it is not part of the answer.
+                var content = msg["content"] is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : "";
+                var refusal = msg["refusal"] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrEmpty(rs);
+
+                List<LlmToolCall> calls = [];
+                var echo = new JsonArray();
+                if (msg["tool_calls"] is JsonArray tcs)
+                    foreach (var tc in tcs)
+                    {
+                        var fn = tc?["function"];
+                        var name = fn?["name"]?.GetValue<string>() ?? "";
+                        var id = tc?["id"] is JsonValue iv && iv.TryGetValue<string>(out var s) && !string.IsNullOrEmpty(s) ? s : "call_" + Guid.NewGuid().ToString("N");
+                        var raw = fn?["arguments"] is JsonValue av && av.TryGetValue<string>(out var a) ? a : fn?["arguments"]?.ToJsonString() ?? "{}";
+                        string? error = null;
+                        JsonElement input = default;
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
+                            if (doc.RootElement.ValueKind != JsonValueKind.Object) error = "arguments must be a JSON object";
+                            else input = doc.RootElement.Clone();
+                        }
+                        catch (JsonException) { error = "arguments were not valid JSON; send a JSON object"; }
+                        calls.Add(new LlmToolCall(id, name, error is null ? input : JsonDocument.Parse("{}").RootElement.Clone(), error));
+                        // Invalid arguments are echoed as {} so the server accepts the history.
+                        echo.Add(new JsonObject
+                        {
+                            ["id"] = id, ["type"] = "function",
+                            ["function"] = new JsonObject { ["name"] = name, ["arguments"] = error is null ? raw : "{}" },
+                        });
+                    }
+
+                var assistant = new JsonObject { ["role"] = "assistant", ["content"] = content.Length == 0 && calls.Count > 0 ? null : content };
+                if (echo.Count > 0) assistant["tool_calls"] = echo;
+                _messages.Add(assistant);
+
+                var finish = choice?["finish_reason"]?.GetValue<string>();
+                var stop = refusal || finish == "content_filter" ? LlmStop.Refusal
+                    : calls.Count > 0 ? LlmStop.ToolUse
+                    : finish == "length" ? LlmStop.MaxTokens
+                    : finish is "stop" or null ? LlmStop.End
+                    : LlmStop.Other;
+                if (finish == "length" && calls.Count > 0) stop = LlmStop.MaxTokens;
+
+                long inTok, outTok;
+                var usage = root?["usage"];
+                if (usage?["prompt_tokens"] is JsonValue pv && pv.TryGetValue<long>(out inTok) && usage?["completion_tokens"] is JsonValue ov && ov.TryGetValue<long>(out outTok)) { }
+                else
+                {
+                    // Tolerate servers without usage: estimate at 3 characters per token.
+                    inTok = (_messages.ToJsonString().Length + 2) / 3;
+                    outTok = (content.Length + echo.ToJsonString().Length + 2) / 3;
+                }
+                return new LlmTurn(content, calls, stop, inTok, outTok);
             }
-            return new LlmTurn(content, calls, stop, inTok, outTok);
+            catch (Exception e) when (e is InvalidOperationException or JsonException or FormatException or InvalidCastException)
+            {
+                throw new LlmException("the model server returned an unexpected answer");
+            }
         }
     }
 }

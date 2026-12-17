@@ -17,6 +17,8 @@ public sealed partial class GitCodeReader(GitService git, string repoPath, strin
 {
     public const int MaxLines = 400;
     public const int MaxMatches = 100;
+    public const int MaxLineChars = 500;
+    public const int MaxOutputChars = 64 * 1024;
     private const long MaxBlobBytes = 2 * 1024 * 1024;
     private static readonly TimeSpan GrepTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
@@ -50,7 +52,17 @@ public sealed partial class GitCodeReader(GitService git, string repoPath, strin
         sb.Append(path).Append(" lines ").Append(from).Append('-').Append(to).Append(" of ").Append(lines.Length);
         if (blob.Truncated) sb.Append(" (file cut at 2 MB)");
         sb.Append('\n');
-        for (var i = from; i <= to; i++) sb.Append(i).Append(": ").Append(lines[i - 1]).Append('\n');
+        for (var i = from; i <= to; i++)
+        {
+            var text = lines[i - 1];
+            if (text.Length > MaxLineChars) text = text[..MaxLineChars] + "...[cut]";
+            if (sb.Length + text.Length + 16 > MaxOutputChars)
+            {
+                sb.Append("[output cut at 64 KB]\n");
+                return new(sb.ToString());
+            }
+            sb.Append(i).Append(": ").Append(text).Append('\n');
+        }
         if (to < lines.Length && (endLine is null || endLine > to)) sb.Append($"[more lines follow; at most {MaxLines} are shown at once]\n");
         return new(sb.ToString());
     }

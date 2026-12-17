@@ -99,7 +99,7 @@ public class SignInFlowTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, (await s.GetAsync("/admin/audit")).StatusCode);
         var audit = await _f.Get<AuditStore>().ListAsync(1000);
-        Assert.Contains(audit, a => a.Action == "signin" && a.Actor == "alice@example.test" && a.Detail == "roles: Admin");
+        Assert.Contains(audit, a => a.Action == "signin" && a.Actor == "alice@example.test (object-1)" && a.Detail == "roles: Admin");
         Assert.DoesNotContain(audit, a => a.Detail.Contains(FakeOidc.ClientSecret, StringComparison.Ordinal));
     }
 
@@ -133,7 +133,7 @@ public class SignInFlowTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Forbidden, (await s.GetAsync("/admin/audit")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await s.GetAsync($"/scans/{_f.GoodScanId}")).StatusCode);
         }
-        Assert.Contains(await _f.Get<AuditStore>().ListAsync(1000), a => a.Action == "signin-no-role" && a.Actor == "norole1@example.test");
+        Assert.Contains(await _f.Get<AuditStore>().ListAsync(1000), a => a.Action == "signin-no-role" && a.Actor.StartsWith("norole1@example.test", StringComparison.Ordinal));
     }
 
     public static TheoryData<string> Bad() =>

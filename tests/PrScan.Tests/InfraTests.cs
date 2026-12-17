@@ -395,6 +395,30 @@ public class ProviderTests
         Assert.EndsWith("/v1/chat/completions", llm.Snapshot()[0].Path);
     }
 
+    [Theory]
+    [InlineData("{\"choices\":{\"a\":1}}")]
+    [InlineData("{\"choices\":[{\"message\":{\"content\":\"x\",\"tool_calls\":[{\"function\":{\"name\":5}}]}}]}")]
+    [InlineData("{\"choices\":[{\"finish_reason\":[1],\"message\":{\"content\":\"x\"}}]}")]
+    [InlineData("not json at all SECRET-BODY")]
+    public async Task OpenAi_malformed_answers_become_an_LlmException_without_echoing_the_body(string body)
+    {
+        await using var llm = await FakeLlm.CreateAsync();
+        llm.Script = (_, _) => new LlmReply(200, body);
+        using var p = new OpenAiProvider("local", OA(llm.BaseUrl));
+        var ex = await Assert.ThrowsAsync<LlmException>(() => p.Start("s", ReviewTools.Definitions).SendAsync("x", default));
+        Assert.DoesNotContain("SECRET-BODY", ex.Message);
+    }
+
+    [Fact]
+    public async Task OpenAi_oversized_answers_become_an_LlmException()
+    {
+        await using var llm = await FakeLlm.CreateAsync();
+        llm.Script = (_, _) => LlmReply.Text(new string('a', 9 * 1024 * 1024));
+        using var p = new OpenAiProvider("local", OA(llm.BaseUrl, timeout: 30));
+        var ex = await Assert.ThrowsAsync<LlmException>(() => p.Start("s", []).SendAsync("x", default));
+        Assert.Contains("too large", ex.Message);
+    }
+
     [Fact]
     public async Task OpenAi_times_out_with_a_short_error()
     {

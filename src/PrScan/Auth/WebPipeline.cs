@@ -19,6 +19,7 @@ public static class WebPipeline
         app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz"),
             b => b.UseStatusCodePagesWithReExecute("/status/{0}"));
         app.UseRouting();
+        app.UseRateLimiter();
         app.UseAuthentication(); // also answers the sign-in callback
         app.Use(async (ctx, next) =>
         {

@@ -529,12 +529,31 @@ public class OptionsTests
     {
         PublicBaseUrl = "https://prscan.example/app", DataDirectory = Path.GetTempPath(), DefaultProvider = "p",
         Ado = new AdoOptions { CollectionUrl = "https://ado.example/tfs/Default", Pat = "PAT-SECRET-VALUE", HookUser = "u", HookPassword = "0123456789abcdef" },
-        Providers = { ["p"] = new ProviderOptions { Type = "OpenAI", BaseUrl = "http://strata.internal/v1", Model = "m" } },
+        Providers = { ["p"] = new ProviderOptions { Type = "OpenAI", BaseUrl = "https://strata.internal/v1", Model = "m" } },
     };
 
     private static ValidateOptionsResult V(PrScanOptions o) => new PrScanOptionsValidator().Validate(null, o);
 
     [Fact] public void Good_settings_pass() => Assert.True(V(Good()).Succeeded);
+
+    [Theory]
+    [InlineData("http://strata.internal/v1", false, false)]
+    [InlineData("http://strata.internal/v1", true, true)]
+    [InlineData("http://localhost:8080/v1", false, true)]
+    [InlineData("http://127.0.0.1:8080/v1", false, true)]
+    [InlineData("http://[::1]:8080/v1", false, true)]
+    [InlineData("https://strata.internal/v1", false, true)]
+    [InlineData("https://user:pass@strata.internal/v1", false, false)]
+    [InlineData("http://user:pass@localhost/v1", false, false)]
+    public void OpenAi_provider_url_must_be_https_unless_loopback_or_explicitly_allowed_and_carry_no_credentials(string url, bool allow, bool ok)
+    {
+        var o = Good();
+        o.Providers["p"].BaseUrl = url;
+        o.Providers["p"].AllowInsecureHttp = allow;
+        var r = V(o);
+        Assert.Equal(ok, r.Succeeded);
+        if (!ok) Assert.DoesNotContain("pass@", r.FailureMessage);
+    }
 
     [Fact]
     public void Bad_settings_are_named_and_secrets_never_printed()
@@ -573,6 +592,7 @@ public class OptionsTests
     public void Http_is_allowed_for_openai_only()
     {
         var o = Good();
+        o.Providers["p"].BaseUrl = "http://strata.internal/v1"; o.Providers["p"].AllowInsecureHttp = true;
         Assert.True(V(o).Succeeded);
         o.Providers["p"].Type = "Foundry"; o.Providers["p"].ApiKey = "k"; o.Providers["p"].Resource = "r";
         Assert.True(V(o).Failed);
