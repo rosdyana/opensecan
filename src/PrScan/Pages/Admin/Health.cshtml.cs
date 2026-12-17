@@ -24,7 +24,7 @@ public sealed class HealthModel(HealthService health, OsvUpdateTrigger osv, Audi
         var o = options.Value.Osv;
         if (!o.Enabled && string.IsNullOrEmpty(o.LocalFolder)) return RedirectToPage("/Admin/Health", new { msg = "osv-off" });
         if (!osv.TryStart()) return RedirectToPage("/Admin/Health", new { msg = "osv-running" });
-        await audit.AddAsync(User.Actor(), "osv-update", "started in the background", ct);
+        await audit.AddAsync(User.AuditActor(), "osv-update", "started in the background", ct);
         return RedirectToPage("/Admin/Health", new { msg = "osv-started" });
     }
 }

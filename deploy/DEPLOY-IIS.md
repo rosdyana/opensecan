@@ -93,6 +93,7 @@ Role changes in Entra apply at the user's next sign-in. A session lasts at most 
 Edit `<AppDir>\appsettings.Production.json` (the script created it from the example). Keys:
 
 - `PublicBaseUrl`: the address people open, including the application path, `https` only.
+- `AllowedHosts` (top level, outside `PrScan`): only the host name from `PublicBaseUrl`, without scheme or path; requests with another `Host` header are refused.
 - `DataDirectory`: the same folder as `-DataDir`.
 - `Ado`: collection URL, the bot's token (`Pat`), and the user name and password for the service hook.
 - `DefaultProvider` and `Providers`: Foundry or an OpenAI-compatible endpoint such as the internal Strata server.

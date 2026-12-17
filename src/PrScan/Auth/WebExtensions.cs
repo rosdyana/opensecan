@@ -4,10 +4,12 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using PrScan.Data;
 using PrScan.Options;
+using PrScan.Scanning;
 
 namespace PrScan.Auth;
 
@@ -41,6 +43,10 @@ public static class WebExtensions
                 o.ReturnUrlParameter = "returnUrl";
                 o.Events.OnRedirectToAccessDenied = ctx =>
                 {
+                    ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Auth")
+                        .LogWarning("access denied: user {User}, path {Path}, remote {Remote}",
+                            ctx.HttpContext.User.Identity?.IsAuthenticated == true ? ctx.HttpContext.User.Actor() : "anonymous",
+                            ctx.Request.Path.Value, ctx.HttpContext.Connection.RemoteIpAddress);
                     ctx.Response.StatusCode = StatusCodes.Status403Forbidden; // the status page explains it
                     return Task.CompletedTask;
                 };
@@ -49,7 +55,7 @@ public static class WebExtensions
                     var audit = ctx.HttpContext.RequestServices.GetRequiredService<AuditStore>();
                     var roles = ctx.Principal!.Claims.Where(c => c.Type == Roles.RoleClaim).Select(c => c.Value).ToArray();
                     var granted = roles.Where(r => Roles.All.Contains(r)).ToArray();
-                    await audit.AddAsync(ctx.Principal.Actor(), granted.Length > 0 ? "signin" : "signin-no-role",
+                    await audit.AddAsync(ctx.Principal.AuditActor(), granted.Length > 0 ? "signin" : "signin-no-role",
                         granted.Length > 0 ? "roles: " + string.Join(",", granted) : "signed in without a PrScan role", ctx.HttpContext.RequestAborted);
                 };
             })
@@ -117,6 +123,19 @@ public static class WebExtensions
                 RequireExpirationTime = true,
                 ClockSkew = TimeSpan.FromMinutes(2),
             };
+        });
+
+        s.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            o.AddPolicy(HookEndpoint.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = Math.Max(1, ctx.RequestServices.GetRequiredService<IOptions<PrScanOptions>>().Value.Ado.HookRequestsPerMinute),
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
         });
 
         s.AddAntiforgery(o =>

@@ -11,15 +11,18 @@ namespace PrScan.Scanning;
 public static class HookEndpoint
 {
     public const string Path = "/hooks/azure-devops";
+    public const string RateLimitPolicy = "hook";
     private const int MaxBody = 1024 * 1024;
 
     public static void Map(IEndpointRouteBuilder app) =>
-        app.MapPost(Path, HandleAsync).AllowAnonymous();
+        app.MapPost(Path, HandleAsync).AllowAnonymous().RequireRateLimiting(RateLimitPolicy);
 
     private static async Task<IResult> HandleAsync(HttpContext ctx, IOptions<PrScanOptions> options, PrIntake intake, ILoggerFactory lf)
     {
         if (!Authorized(ctx.Request.Headers.Authorization.ToString(), options.Value.Ado))
         {
+            lf.CreateLogger("Hook").LogWarning("hook request without valid credentials: user {User}, path {Path}, remote {Remote}",
+                "anonymous", ctx.Request.Path.Value, ctx.Connection.RemoteIpAddress);
             ctx.Response.Headers.WWWAuthenticate = "Basic realm=\"prscan\"";
             return Results.StatusCode(StatusCodes.Status401Unauthorized);
         }

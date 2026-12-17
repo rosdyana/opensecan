@@ -124,7 +124,7 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
             id,
             changes = changes.ToDictionary(c => c.Key, c => new { old = c.Value.Old, @new = c.Value.New }),
         });
-        await audit.AddAsync(User.Actor(), "repo-settings", detail, ct);
+        await audit.AddAsync(User.AuditActor(), "repo-settings", detail, ct);
         return RedirectToPage("/Admin/Repos/Edit", new { id, msg = "saved" });
     }
 

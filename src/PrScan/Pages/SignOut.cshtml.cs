@@ -15,7 +15,7 @@ public sealed class SignOutModel(AuditStore audit) : PageModel
 
     public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {
-        await audit.AddAsync(User.Actor(), "signout", "", ct);
+        await audit.AddAsync(User.AuditActor(), "signout", "", ct);
         await HttpContext.SignOutAsync(WebExtensions.CookieScheme);
         return RedirectToPage("/SignedOut");
     }

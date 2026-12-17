@@ -23,6 +23,8 @@ public sealed class AdoOptions
     public string ApiVersion { get; set; } = "7.1";
     public string HookUser { get; set; } = "";
     public string HookPassword { get; set; } = "";
+    /// <summary>Hook requests allowed per remote IP and minute; more get 429.</summary>
+    public int HookRequestsPerMinute { get; set; } = 60;
     public int PollSeconds { get; set; } = 30;
     public int RetryBaseDelayMs { get; set; } = 500;
 }
@@ -66,6 +68,8 @@ public sealed class ProviderOptions
     /// <summary>"Foundry" or "OpenAI".</summary>
     public string Type { get; set; } = "";
     public string? BaseUrl { get; set; }
+    /// <summary>Allows a plain http BaseUrl on a non-loopback host (OpenAI type only). Off by default: code and the API key would travel unencrypted.</summary>
+    public bool AllowInsecureHttp { get; set; }
     public string? Resource { get; set; }
     public string? ApiKey { get; set; }
     public string Model { get; set; } = "";

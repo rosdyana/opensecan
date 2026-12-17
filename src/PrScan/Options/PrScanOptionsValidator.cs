@@ -65,6 +65,9 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
                     break;
                 case "OpenAI":
                     Need(bu is not null && (bu.Scheme is "http" or "https"), $"{k}:BaseUrl is required for OpenAI and must be http or https");
+                    Need(bu is null || bu.Scheme != Uri.UriSchemeHttp || p.AllowInsecureHttp || bu.IsLoopback,
+                        $"{k}:BaseUrl must be https (http is only allowed for localhost, or with {k}:AllowInsecureHttp set to true)");
+                    Need(bu is null || bu.UserInfo.Length == 0, $"{k}:BaseUrl must not contain credentials");
                     break;
                 default:
                     e.Add($"{k}:Type must be Foundry or OpenAI");

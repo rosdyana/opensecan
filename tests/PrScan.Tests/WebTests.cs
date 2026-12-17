@@ -117,6 +117,22 @@ public class HookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Hook_answers_429_after_the_per_minute_limit()
+    {
+        var url = "/hooks/azure-devops";
+        var c = _f.Client();
+        HttpStatusCode last = default;
+        var accepted = 0;
+        for (var i = 0; i < 70; i++)
+        {
+            last = (await c.PostAsync(url, Payload("unknown-repo", 1))).StatusCode;
+            if (last == HttpStatusCode.Accepted) accepted++;
+        }
+        Assert.Equal(60, accepted);
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
+    [Fact]
     public async Task Hook_rejects_malformed_and_oversized_bodies()
     {
         var c = _f.Client();

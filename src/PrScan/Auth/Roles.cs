@@ -24,6 +24,10 @@ public static class Roles
     public static string Actor(this ClaimsPrincipal user) =>
         user.FindFirstValue("preferred_username") ?? user.FindFirstValue("name") ?? user.FindFirstValue("sub") ?? "unknown";
 
+    /// <summary>Audit actor: the display name plus the Entra object id, which cannot be changed by the user (preferred_username can).</summary>
+    public static string AuditActor(this ClaimsPrincipal user) =>
+        user.FindFirstValue("oid") is { Length: > 0 } oid ? $"{user.Actor()} ({oid})" : user.Actor();
+
     /// <summary>Highest role first, for display.</summary>
     public static string RoleLabel(this ClaimsPrincipal user) =>
         user.IsAdmin() ? Admin : user.CanReview() ? Reviewer : user.CanView() ? Viewer : "none";

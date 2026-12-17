@@ -28,7 +28,7 @@ public sealed class IndexModel(RepoStore repos, IAdoClient ado, AuditStore audit
                 await repos.UpsertDiscoveredAsync(r.Id, project, r.Name, ct);
                 if (!before.Contains(r.Id)) added++;
             }
-            await audit.AddAsync(User.Actor(), "repos-refresh", $"{found.Count} found, {added} new", ct);
+            await audit.AddAsync(User.AuditActor(), "repos-refresh", $"{found.Count} found, {added} new", ct);
             return RedirectToPage("/Admin/Repos/Index", new { msg = "refreshed" });
         }
         catch (Exception e) when (e is AdoException or HttpRequestException)
