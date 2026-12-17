@@ -446,6 +446,23 @@ public class DependencyAnalyzerTests
         Assert.NotNull(s2);
     }
 
+    [Fact]
+    public async Task Git_listing_gives_blob_ids_and_sizes_and_equal_content_shares_an_id()
+    {
+        using var env = RepoEnv.Create();
+        var sha = env.Origin.Commit("c", ("a/yarn.lock", "# same\n"), ("b/yarn.lock", "# same\n"), ("c/yarn.lock", "# other one\n"));
+        env.CloneBare("r4");
+        var entries = await new GitBlobSource(env.Git, "r4", sha).ListEntriesAsync(CancellationToken.None);
+        Assert.Equal(3, entries.Count);
+        var (a, b, c) = (entries.Single(e => e.Path == "a/yarn.lock"), entries.Single(e => e.Path == "b/yarn.lock"), entries.Single(e => e.Path == "c/yarn.lock"));
+        Assert.Equal(40, a.Id!.Length);
+        Assert.Equal(a.Id, b.Id);
+        Assert.NotEqual(a.Id, c.Id);
+        Assert.Equal(7, a.Size);
+        var set = await new PackageSetBuilder().BuildAsync(new GitBlobSource(env.Git, "r4", sha), CancellationToken.None);
+        Assert.Empty(set.NotChecked);
+    }
+
     private sealed class ThrowingSource : IBlobSource
     {
         public Task<IReadOnlyList<string>> ListFilesAsync(CancellationToken ct) => throw new GitException("boom");

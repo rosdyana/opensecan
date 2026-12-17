@@ -71,6 +71,17 @@ public sealed class ParseResult
     /// <summary>For Directory.Packages.props: central versions by name (case-insensitive).</summary>
     public Dictionary<string, (string Version, int Line)> CentralVersions { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>A copy of this result for the same content found at another path: only the file name inside each item changes.</summary>
+    public ParseResult Relocate(string from, string to)
+    {
+        var r = new ParseResult { GoModComplete = GoModComplete, DeclaredRanges = DeclaredRanges, NotCheckedOverflow = NotCheckedOverflow };
+        r.Packages.AddRange(Packages.Select(p => p.File == from ? p with { File = to } : p));
+        r.NotChecked.AddRange(NotChecked.Select(n => n.File == from ? n with { File = to } : n));
+        r.CentralReferences.AddRange(CentralReferences);
+        foreach (var kv in CentralVersions) r.CentralVersions[kv.Key] = kv.Value;
+        return r;
+    }
+
     public void Skip(string file, string reason, string? ecosystem = null, string? package = null, string? version = null)
     {
         if (NotChecked.Count < MaxItemDetails) NotChecked.Add(new(file, reason, ecosystem, package, version));
@@ -107,6 +118,10 @@ public sealed class ParseLimits
     public int MaxTokenBytes { get; init; } = 1024 * 1024;
     public int MaxLineChars { get; init; } = 256 * 1024;
     public int MaxNameChars { get; init; } = 1024;
+    /// <summary>Per commit: bytes read across all manifests (each distinct blob counts once).</summary>
+    public long MaxTotalBytes { get; init; } = 256L * 1024 * 1024;
+    /// <summary>Per commit: package entries across all manifests (a blob found under several paths counts at each path).</summary>
+    public long MaxTotalEntries { get; init; } = 2_000_000;
     public static ParseLimits Default { get; } = new();
 }
 

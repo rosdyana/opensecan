@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace PrScan.Dependencies;
 
 /// <summary>Counts bytes actually read and fails past the cap, whatever a header claims.</summary>
-internal sealed class LimitedStream(Stream inner, long max, string what) : Stream
+internal sealed class LimitedStream(Stream inner, long max, string what, CancellationToken ct = default) : Stream
 {
     private long _read;
     public override bool CanRead => true;
@@ -24,6 +24,7 @@ internal sealed class LimitedStream(Stream inner, long max, string what) : Strea
 
     private int Count(int n)
     {
+        ct.ThrowIfCancellationRequested();
         _read += n;
         if (_read > max) throw new ParseLimitException($"{what} is larger than {max / (1024 * 1024)} MB");
         return n;

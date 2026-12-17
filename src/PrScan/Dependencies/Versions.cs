@@ -43,7 +43,7 @@ internal sealed partial class SemVerScheme : IVersionScheme
     public string Name => "SemVer";
 
     // Go versions carry a leading v and may end in +incompatible (build metadata); npm may have a leading v or =.
-    [GeneratedRegex(@"^[v=]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.\-]+))?(?:\+([0-9A-Za-z.\-]+))?$", RegexOptions.CultureInvariant, 200)]
+    [GeneratedRegex(@"^[v=]?([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-([0-9A-Za-z.\-]+))?(?:\+([0-9A-Za-z.\-]+))?$", RegexOptions.CultureInvariant, 200)]
     private static partial Regex Pattern();
 
     private readonly record struct Parsed(string Major, string Minor, string Patch, string[] Pre);
@@ -103,7 +103,7 @@ internal sealed partial class NuGetScheme : IVersionScheme
 {
     public string Name => "NuGet";
 
-    [GeneratedRegex(@"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.\-]+))?(?:\+([0-9A-Za-z.\-]+))?$", RegexOptions.CultureInvariant, 200)]
+    [GeneratedRegex(@"^([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-([0-9A-Za-z.\-]+))?(?:\+([0-9A-Za-z.\-]+))?$", RegexOptions.CultureInvariant, 200)]
     private static partial Regex Pattern();
 
     private readonly record struct Parsed(string[] Release, string[] Pre);
@@ -142,7 +142,7 @@ internal sealed partial class Pep440Scheme : IVersionScheme
     public string Name => "PEP 440";
 
     [GeneratedRegex(
-        @"^\s*v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?(\d+)?)?(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d+)?)?(?:[-_.]?(dev)[-_.]?(\d+)?)?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*$",
+        @"^\s*v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?([0-9]+)?)?(?:-([0-9]+)|[-_.]?(post|rev|r)[-_.]?([0-9]+)?)?(?:[-_.]?(dev)[-_.]?([0-9]+)?)?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 200)]
     private static partial Regex Pattern();
 

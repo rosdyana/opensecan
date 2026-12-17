@@ -3,11 +3,12 @@ using System.Text.Json;
 namespace PrScan.Dependencies;
 
 /// <summary>Counts entries across one file and fails past the cap.</summary>
-internal sealed class Budget(int max)
+internal sealed class Budget(int max, CancellationToken ct = default)
 {
     private int _n;
     public void Tick()
     {
+        if ((_n & 1023) == 0) ct.ThrowIfCancellationRequested();
         if (++_n > max) throw new ParseLimitException($"more than {max:N0} entries");
     }
 }
@@ -31,9 +32,9 @@ internal static class JsonWalk
         throw new JsonException("unexpected end of JSON");
     }
 
-    public static JsonPull Open(Stream s, ParseLimits lim)
+    public static JsonPull Open(Stream s, ParseLimits lim, CancellationToken ct = default)
     {
-        var p = new JsonPull(new LimitedStream(s, lim.MaxFileBytes, "the file"), lim);
+        var p = new JsonPull(new LimitedStream(s, lim.MaxFileBytes, "the file", ct), lim);
         if (!p.Read() || p.Type != JsonTokenType.StartObject) { p.Dispose(); throw new JsonException("the JSON root is not an object"); }
         return p;
     }
@@ -47,12 +48,12 @@ public static class JsonLockParsers
     private sealed record Entry(string Name, string Version, int Line, bool Dev, bool TopLevel);
 
     /// <summary>package-lock.json (lockfileVersion 1, 2 and 3) and npm-shrinkwrap.json.</summary>
-    public static ParseResult ParsePackageLock(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePackageLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var p = JsonWalk.Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var p = JsonWalk.Open(stream, lim, ct);
 
         var v1 = new List<Entry>();
         var v2 = new List<Entry>();
@@ -161,12 +162,12 @@ public static class JsonLockParsers
     }
 
     /// <summary>NuGet packages.lock.json: dependencies by target framework; "Project" entries are the repository's own projects.</summary>
-    public static ParseResult ParseNuGetLock(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseNuGetLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var p = JsonWalk.Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var p = JsonWalk.Open(stream, lim, ct);
         JsonWalk.Props(p, (key, _) =>
         {
             if (key != "dependencies" || p.Type != JsonTokenType.StartObject) return false;
@@ -199,12 +200,12 @@ public static class JsonLockParsers
     }
 
     /// <summary>Pipfile.lock: "default" and "develop" sections with pinned versions like "==1.2.3".</summary>
-    public static ParseResult ParsePipfileLock(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePipfileLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var p = JsonWalk.Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var p = JsonWalk.Open(stream, lim, ct);
         JsonWalk.Props(p, (section, _) =>
         {
             if (section is not ("default" or "develop") || p.Type != JsonTokenType.StartObject) return false;
@@ -234,11 +235,11 @@ public static class JsonLockParsers
     }
 
     /// <summary>package.json: only counts declared ranges. Ranges are not versions, so without a lock file they are "not checked".</summary>
-    public static ParseResult ParsePackageJson(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePackageJson(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        using var p = JsonWalk.Open(stream, lim);
+        using var p = JsonWalk.Open(stream, lim, ct);
         JsonWalk.Props(p, (key, _) =>
         {
             if (key is not ("dependencies" or "devDependencies" or "optionalDependencies") || p.Type != JsonTokenType.StartObject) return false;
