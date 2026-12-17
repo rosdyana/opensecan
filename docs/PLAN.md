@@ -81,7 +81,7 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 
 **Operations**
 - [ ] F30 Secrets stay out of git, logs and prompts; the Azure DevOps token is never sent to Claude
-- [ ] F31 Checkouts deleted after each scan; old reports removed after a configurable number of days
+- [ ] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
 - [ ] F32 Interrupted scans are retried once on startup, then marked `error`
 - [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
 

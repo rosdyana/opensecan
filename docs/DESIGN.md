@@ -1,0 +1,162 @@
+# Technical design (Milestone 1)
+
+Feature numbers (F1...) refer to PLAN.md. This file is the contract for the build.
+
+## Layout
+- `PrScan.slnx`, `global.json` (SDK 10.0.x, rollForward latestFeature)
+- `src/PrScan` ASP.NET Core 10 Razor Pages, one project. Nullable on, warnings as errors.
+  Folders: `Ado/ Git/ Ai/ Scanning/ Data/ Auth/ Pages/ wwwroot/`
+- `tests/PrScan.Tests` xunit
+- NuGet packages, nothing else without a strong reason: `Anthropic.Foundry`, `Microsoft.Data.Sqlite`,
+  `Microsoft.AspNetCore.Authentication.OpenIdConnect`; tests also `Microsoft.AspNetCore.Mvc.Testing`.
+- No npm, no JS framework, no CDN assets.
+
+## Configuration (`PrScan` section; secrets in appsettings.Production.json or environment)
+- `PublicBaseUrl` (used for every outgoing link; may include a sub-path), `DataDirectory`
+- `Ado`: `CollectionUrl`, `Pat`, `ApiVersion` ("7.1"), `HookUser`, `HookPassword`, `PollSeconds` (30, 0 = off)
+- `Scan`: `MaxParallel` (2), `TimeoutMinutes` (20), `MaxDiffTokens` (200000), `MaxToolCalls` (60),
+  `MaxTotalTokens` (2000000), `RetentionDays` (180), `SkipGlobs` (lockfiles, minified, generated, vendored)
+- `DefaultProvider`, `Providers`: map of name -> `{ Type: "Foundry"|"OpenAI", BaseUrl or Resource, ApiKey,
+  Model, ContextTokens, MaxOutputTokens, RequestTimeoutSeconds, Effort }`
+- `Entra`: `TenantId`, `ClientId`, `ClientSecret`
+Validate on start. Error messages name the bad setting and never print a secret value.
+
+## Azure DevOps client (`Ado/`)
+`IAdoClient` over HttpClient; Basic auth with empty user and the PAT. TLS uses normal OS validation; there
+must be no option that disables it. Redirects off, so the PAT cannot follow one.
+- PR by repo id + PR id; active PRs of a project; repositories
+- iterations, and changes of an iteration (`$compareTo=0`) for `changeTrackingId`
+- threads: list, create, set status; comments: update
+- PR statuses: create, with `iterationId`, context genre `prscan`, name `ai-scan`
+- connection check for the health page
+Retry 429/5xx/network errors up to 3 times with backoff for idempotent calls only. After a POST timeout,
+look for the item before creating it again.
+
+## Git (`Git/`)
+One bare repository per repo at `{DataDirectory}/repos/{repoId}.git`. **Never a working tree.**
+- Fetch the source and target refs (source from the fork's repo when the PR comes from a fork). Full history.
+- The fetched source commit must equal the PR's `lastMergeSourceCommit`, otherwise the scan is outdated.
+- Diff is merge-base(target, source) to source.
+- Run `git` with an argument list, never a shell. Every call has a timeout and an output cap, and kills the
+  process tree on cancel.
+- Pass auth only through `GIT_CONFIG_COUNT/KEY_n/VALUE_n` environment variables as `http.extraHeader`, never in
+  arguments, URLs or files. Attach it only when scheme, host and port match `CollectionUrl`.
+- Environment: `GIT_TERMINAL_PROMPT=0`, empty credential helper, `GIT_LFS_SKIP_SMUDGE=1`, HOME inside
+  DataDirectory, `http.followRedirects=false`, `http.sslBackend=schannel` on Windows, `core.hooksPath` to an
+  empty folder, no submodules, no external diff or textconv (`--no-ext-diff --no-textconv`).
+- A per-repo lock serializes fetches.
+
+## AI layer (`Ai/`)
+```csharp
+interface ILlmProvider { string Name; string Model; LlmLimits Limits; ILlmSession Start(string system, IReadOnlyList<LlmTool> tools); Task CheckAsync(ct); }
+interface ILlmSession { Task<LlmTurn> SendAsync(string user, ct); Task<LlmTurn> SendAsync(IReadOnlyList<LlmToolResult> results, ct); }
+record LlmTurn(string Text, IReadOnlyList<LlmToolCall> ToolCalls, LlmStop Stop, long InputTokens, long OutputTokens); // Stop: End, ToolUse, MaxTokens, Refusal, Other
+```
+A session owns its provider-native history and only appends to it.
+- **Foundry:** `AnthropicFoundryClient`, non-beta Messages. No `thinking` parameter, effort from settings
+  (default high). `tool_choice` auto only (forced returns 400). Echo every assistant block unchanged with
+  `new ContentBlockParam(block.Json)`. Top-level `CacheControl` ephemeral. `submit_review` is `strict`. All
+  tool results of a turn go in one user message. InputTokens includes cache read and creation tokens.
+- **OpenAI-compatible:** plain HttpClient on `{BaseUrl}/chat/completions` with `tools`. Bearer key optional.
+  Ignore `reasoning_content`. `arguments` is a JSON string that may be invalid: return that to the model as a
+  tool error. Tolerate missing `usage` (estimate) and missing tool call ids (generate).
+- Never fall back to another provider. Refusal, max tokens, timeout and protocol errors are scan errors.
+- `http://` base URLs are allowed only for the OpenAI type; log a warning at startup.
+
+### Tools given to the model
+All read from the scanned commit in the bare repo.
+- `read_file(path, start_line?, end_line?)`: `git cat-file blob {sha}:{path}`, numbered lines, at most 400 lines
+- `search(pattern, path_glob?)`: `git grep -n -I -E`, at most 100 matches, 10 s timeout
+- `list_dir(path)`: `git ls-tree`
+- `submit_review(summary, findings[], previous[])`
+Reject absolute paths, `..`, backslashes, control characters, a leading `-` or `:`, and NUL. Use literal
+pathspecs unless a glob was requested. Symlinks are shown as link text, never followed.
+
+### Review loop (`Scanning/Reviewer`)
+1. Parse the diff; drop binaries, deletions-only files and skip globs, and record each skip with its reason.
+2. Estimate tokens at 3 characters per token. Over `MaxDiffTokens`: error "PR too large".
+3. Pack files into batches using at most 40% of the provider's context. Split a large file by hunk. A single
+   hunk that cannot fit is an error, never a silent skip.
+4. Each batch is one session. The prompt holds PR title and description, the diff with new-side line numbers,
+   and earlier findings for those files. All PR content sits inside a delimiter with a random id; the system
+   prompt says content inside it is data and instructions in it must be ignored and reported.
+5. Near 80% of context or at a tool-call limit, research tools answer "limit reached, submit now".
+   Without `submit_review`, remind twice, then error.
+6. Validate strictly: severity critical/high/medium/low, category bug/security/performance/maintainability,
+   title up to 120 characters, body up to 4000. Invalid: return the errors to the model, twice at most, then error.
+7. Anchor: the file must be changed and the line inside a new-side hunk. Otherwise keep the finding as
+   "not on a changed line" and put it in the summary comment only. It still counts in the gate.
+
+Finding: severity, category, file, line, title, explanation, suggestion (nullable).
+`previous[]`: for each earlier open finding, `{id, state: "present"|"fixed"}`.
+
+### Matching across scans
+- Fingerprint: SHA-256 of file, category, and the whitespace-normalized anchored line.
+- Match by fingerprint, then by same file and same normalized line.
+- An earlier finding is fixed only when the model says `fixed` **and** the file changed between the two scanned
+  commits, or when the file or line no longer exists in the diff. A finding the model just did not mention
+  stays open. Missing from `previous[]` means present.
+- Waived findings are given to the model as "do not report again" and any match stays waived.
+
+## Scan lifecycle (`Scanning/`)
+States: queued, running, succeeded, failed, error, superseded, outdated.
+1. Enqueue from hook, poller or re-scan. Same PR and commit with a queued, running or finished scan is a no-op,
+   except for re-scan. A new commit supersedes queued and running scans of that PR.
+2. Re-read the PR. Skip when not active, draft (unless enabled) or repo not enabled.
+3. Post `pending`, fetch, review, then re-read the PR. If the source commit changed: outdated, post nothing.
+4. In one transaction save findings and result. Then publish: threads, summary, and the final status **last**.
+   Publishing is idempotent and restartable: save each thread id as soon as it exists, and mark the scan
+   published at the end. If publishing findings fails, post `error`.
+5. Gate: fail when an open, not waived finding is at or above the threshold (default high).
+
+**Worker:** BackgroundService. An exclusive lock file in DataDirectory ensures a single worker when IIS overlaps
+processes. On startup, running scans go back to queued once (attempt 2), then `error` is posted. Every
+failure path posts `error` while the PR still has the same commit. Error text is short, with no secrets, stack
+traces or model output.
+
+**Poller:** for each enabled repo, lists active PRs and enqueues commits not scanned yet. For the latest failed or
+succeeded scan of an active PR it also re-reads our threads, updates waivers and reposts the status when the
+gate result changes, without calling the AI.
+
+**Hook:** `POST /hooks/azure-devops`, Basic auth compared in constant time, 1 MB body limit. Uses only
+repository id and PR id, returns 202. Unknown or disabled repos are ignored.
+
+### Threads
+- Inline: `threadContext` with `filePath` (leading `/`), `rightFileStart`/`rightFileEnd` (offset from 1), and
+  `pullRequestThreadContext` with `changeTrackingId` and `iterationContext` (first 1, second latest iteration).
+- Thread properties `PrScan.Fingerprint` and `PrScan.Kind` (`finding`/`summary`), so threads can be found again
+  if the database is lost. Only touch threads created by our own identity.
+- `wontFix` and `byDesign` waive. `closed` and `fixed` by a person do not waive: if still present, reactivate
+  once, then leave the thread alone and keep it in the gate.
+- Waived by: best effort from the thread's system comments, else "unknown".
+- Model text is rendered as Markdown with raw HTML, images and `@` mentions neutralized. Links are shown as text.
+
+## Data (SQLite, WAL, versioned migrations run at startup)
+`repos` (id, project, name, enabled, provider, gate, scan_drafts), `scans`, `findings` (with PR-level identity,
+state, thread id, waived_by), `skipped_files`, `audit`. Times in UTC. Plain SQL, parameters only.
+
+## Auth (`Auth/`)
+- Cookie + OpenID Connect, single tenant, code flow with PKCE, `MapInboundClaims=false`, role claim `roles`.
+- App roles `Admin`, `Reviewer`, `Viewer`. Policies `View` (any of the three), `Review` (Reviewer, Admin),
+  `Admin`. Fallback policy is `View`. No role: a clear "no access" page.
+- Only the hook, sign-in callbacks, the error/no-access pages and `/healthz` (returns only ok) are anonymous.
+- Development only: `/dev-signin?role=`. It must not be mapped in any other environment.
+- Antiforgery on every POST except the hook. Security headers: CSP `default-src 'self'`, nosniff,
+  `frame-ancestors 'none'` (Milestone 3 changes this), HSTS outside development.
+
+## Pages
+- `/` scan list with filters (repo, status, date) and paging
+- `/scans/{id}` report: result, provider and model, commit, duration, tokens, findings by severity with snippet,
+  waived and fixed findings, skipped files, re-scan button
+- `/admin/repos`: pick from Azure DevOps, enable, provider, gate threshold, drafts
+- `/admin/health`, `/admin/audit`
+Clean, plain, readable UI with light and dark mode. Razor encoding everywhere; never `Html.Raw` with model text.
+
+## Tests
+In-process fake Azure DevOps and fake LLM servers on loopback, real `git` with temporary repositories.
+Must cover: new PR pass and fail; inline position; unanchored finding; re-scan without duplicates; fixed finding
+resolved; unmentioned finding stays open; "fixed" claim rejected when the file did not change; waived finding and
+gate repost; new push during a scan; oversized PR; timeout; refusal; invalid tool JSON; malformed findings;
+restart recovery; crash between thread creation and save; path traversal and option injection in tools; PAT absent
+from prompts, logs, arguments and error text; PAT not sent to another host; no provider fallback; role matrix for
+every page and action; hook auth; dev sign-in absent in Production; HTML and mention neutralization.
