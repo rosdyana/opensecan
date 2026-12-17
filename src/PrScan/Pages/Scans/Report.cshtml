@@ -75,31 +75,6 @@
   }
 </section>
 
-<section aria-labelledby="details">
-  <h2 id="details">Details</h2>
-  <dl class="grid">
-    <dt>Repository</dt><dd>@Fmt.RepoName(Model.Repo, s.RepoId)</dd>
-    <dt>Pull request</dt>
-    <dd>
-      @if (Model.PrUrl is not null) { <a href="@Model.PrUrl" rel="noreferrer noopener" target="_blank">!@s.PrId in Azure DevOps</a> }
-      else { <span>!@s.PrId</span> }
-    </dd>
-    <dt>Target branch</dt><dd><code>@s.TargetRef</code></dd>
-    <dt>Commit</dt><dd><code>@Fmt.ShortSha(s.SourceCommit)</code></dd>
-    <dt>Checks that ran</dt><dd>@(s.Checks ?? "n/a")</dd>
-    <dt>Review</dt><dd>@(s.ReviewKind ?? "n/a")@(string.IsNullOrEmpty(s.ReviewNote) ? "" : " - " + s.ReviewNote)</dd>
-    <dt>Provider and model</dt><dd>@(s.Provider ?? "n/a") / @(s.Model ?? "n/a")</dd>
-    <dt>Trigger</dt><dd>@s.Trigger@(s.RequestedBy is null ? "" : " by " + s.RequestedBy)</dd>
-    <dt>Queued (UTC)</dt><dd><time datetime="@Fmt.Iso(s.QueuedAt)">@Fmt.Time(s.QueuedAt)</time></dd>
-    <dt>Started (UTC)</dt><dd>@Fmt.Time(s.StartedAt)</dd>
-    <dt>Finished (UTC)</dt><dd>@Fmt.Time(s.FinishedAt)</dd>
-    <dt>Duration</dt><dd>@Fmt.Duration(s.StartedAt, s.FinishedAt)</dd>
-    <dt>Tokens (in / out)</dt><dd>@Fmt.Number(s.InputTokens) / @Fmt.Number(s.OutputTokens)</dd>
-    <dt>Tool calls</dt><dd>@s.ToolCalls</dd>
-    <dt>Attempt</dt><dd>@s.Attempt</dd>
-  </dl>
-</section>
-
 <section aria-labelledby="findings">
   <h2 id="findings">Findings (@Model.TotalFindings)</h2>
   <form method="get" class="filters" aria-label="Filter findings">
@@ -217,4 +192,29 @@
     </table>
     </div>
   }
+</section>
+
+<section aria-labelledby="details">
+  <h2 id="details">Details</h2>
+  <dl class="grid">
+    <dt>Repository</dt><dd>@Fmt.RepoName(Model.Repo, s.RepoId)</dd>
+    <dt>Pull request</dt>
+    <dd>
+      @if (Model.PrUrl is not null) { <a href="@Model.PrUrl" rel="noreferrer noopener" target="_blank">!@s.PrId in Azure DevOps</a> }
+      else { <span>!@s.PrId</span> }
+    </dd>
+    <dt>Target branch</dt><dd><code>@s.TargetRef</code></dd>
+    <dt>Commit</dt><dd><code>@Fmt.ShortSha(s.SourceCommit)</code></dd>
+    <dt>Checks that ran</dt><dd>@(s.Checks ?? "n/a")</dd>
+    <dt>Review</dt><dd>@(s.ReviewKind ?? "n/a")@(string.IsNullOrEmpty(s.ReviewNote) ? "" : " - " + s.ReviewNote)</dd>
+    <dt>Provider and model</dt><dd>@(s.Provider ?? "n/a") / @(s.Model ?? "n/a")</dd>
+    <dt>Trigger</dt><dd>@s.Trigger@(s.RequestedBy is null ? "" : " by " + s.RequestedBy)</dd>
+    <dt>Queued (UTC)</dt><dd><time datetime="@Fmt.Iso(s.QueuedAt)">@Fmt.Time(s.QueuedAt)</time></dd>
+    <dt>Started (UTC)</dt><dd>@Fmt.Time(s.StartedAt)</dd>
+    <dt>Finished (UTC)</dt><dd>@Fmt.Time(s.FinishedAt)</dd>
+    <dt>Duration</dt><dd>@Fmt.Duration(s.StartedAt, s.FinishedAt)</dd>
+    <dt>Tokens (in / out)</dt><dd>@Fmt.Number(s.InputTokens) / @Fmt.Number(s.OutputTokens)</dd>
+    <dt>Tool calls</dt><dd>@s.ToolCalls</dd>
+    <dt>Attempt</dt><dd>@s.Attempt</dd>
+  </dl>
 </section>
