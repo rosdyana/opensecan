@@ -12,6 +12,7 @@ public interface IAdoClient
     Task<List<AdoThread>> ListThreadsAsync(string repoId, int prId, CancellationToken ct);
     Task<AdoThread> CreateThreadAsync(string repoId, int prId, string content, NewThreadPosition? position,
         IReadOnlyDictionary<string, string> properties, string status, CancellationToken ct);
+    Task AddCommentAsync(string repoId, int prId, int threadId, string content, CancellationToken ct);
     Task SetThreadStatusAsync(string repoId, int prId, int threadId, string status, CancellationToken ct);
     Task UpdateCommentAsync(string repoId, int prId, int threadId, int commentId, string content, CancellationToken ct);
     Task SetStatusAsync(string repoId, int prId, string state, string description, string targetUrl, int? iterationId, CancellationToken ct);

@@ -53,10 +53,10 @@ public sealed class GateRefresher(ScanStore scans, FindingStore findings, IAdoCl
         if (scan is null || !scan.Matches(pr) || !scan.Published) return;
         var ourId = await self.GetAsync(ct);
         var threads = (await ado.ListThreadsAsync(repo.Id, pr.PullRequestId, ct)).Where(t => BotIdentity.IsOurs(t, ourId)).ToList();
-        var rows = await sync.SyncAsync(repo.Id, pr.PullRequestId, await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct), threads, false, ct);
+        var rows = await sync.SyncAsync(repo.Id, pr.PullRequestId, await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct), threads, ct);
         var gate = Gate.Result(rows, repo.Gate);
         var ps = await scans.GetPrStateAsync(repo.Id, pr.PullRequestId, ct);
         if (gate == scan.Status && ps.LastStatus == gate && ps.LastStatusCommit == scan.SourceCommit) return;
-        await publisher.PublishAsync(scan, repo, pr, false, ct);
+        await publisher.PublishAsync(scan, repo, pr, ct);
     }
 }

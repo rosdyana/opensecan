@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PrScan.Scanning;
 
-public sealed record AnchoredFinding(RawFinding Raw, bool Anchored, string LineText, string Fingerprint);
+public sealed record AnchoredFinding(RawFinding Raw, bool Anchored, string LineText, string Fingerprint, string Basis);
 
 public static partial class Anchoring
 {
@@ -35,7 +35,7 @@ public static partial class Anchoring
             // Two findings on one line would share a fingerprint; number the later ones.
             seen[fp] = seen.GetValueOrDefault(fp) + 1;
             if (seen[fp] > 1) fp = Fingerprint(r.File, r.Category, basis + "\0#" + seen[fp]);
-            result.Add(new AnchoredFinding(r, anchored, norm, fp));
+            result.Add(new AnchoredFinding(r, anchored, norm, fp, basis));
         }
         return result;
     }

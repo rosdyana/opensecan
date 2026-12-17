@@ -260,3 +260,24 @@ with the reason. A fixed finding gets a short reply saying in which commit.
 `packages.lock.json`, `poetry.lock`, `uv.lock`, `go.sum`), limit 100 MB each, nesting and entry caps. Work on the set
 difference of (package, version). Splitting the text of a JSON file is not safe; splitting the package list is.
 Over a limit: "not checked" in the report and summary, never silent.
+
+### Corrections after the smart scan review
+- **Identity of findings.** The fingerprint is file, category and line text, so it cannot tell two problems on one line
+  apart. An open finding is therefore matched only when the model names it in `known_id` (validated: listed in that
+  part, same file). Otherwise it is a new finding, never waived. A duplicate comment is acceptable; a lost or
+  automatically waived finding is not. A waived finding keeps its own text and severity.
+- A fixed finding returns only by exact fingerprint, and never when it was waived. New fingerprints are unique within
+  the PR, because threads are adopted by fingerprint.
+- Findings in parts are merged only when file, line, category and title are equal.
+- The merge base is stored but is not a condition for incremental review: base and source blob ids per file cover it.
+- A finding whose thread a person resolved is checked even when nothing changed in the PR.
+- A finding that returns after the bot fixed it does not use up the single reopen after a person's "resolved".
+- The last reply key is stored on the finding, so a deleted reply is not posted again.
+
+## Direct packages
+| Package | Reason | Licence |
+|---|---|---|
+| Anthropic.Foundry | Official client for Claude on Azure Foundry | Apache-2.0 |
+| Microsoft.Data.Sqlite | Database access | MIT |
+| Microsoft.AspNetCore.Mvc.Testing (tests) | In-process web tests | MIT |
+| xunit.v3 (tests) | Test framework | Apache-2.0 |

@@ -113,30 +113,32 @@ public class BatcherTests
 
 public class ValidatorTests
 {
-    private static (Submission? Ok, List<string> Errors) V(string json, params long[] ids) =>
-        SubmissionValidator.Validate(JsonDocument.Parse(json).RootElement, ids.ToHashSet());
+    private static (Submission? Ok, List<string> Errors) V(string json, params (long Id, string File)[] known) =>
+        SubmissionValidator.Validate(JsonDocument.Parse(json).RootElement, known.ToDictionary(k => k.Id, k => k.File));
 
-    private const string Good = """{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}""";
+    private static (Dictionary<long, CheckVerdict>? Ok, List<string> Errors) C(string json, params long[] asked) =>
+        CheckValidator.Validate(JsonDocument.Parse(json).RootElement, asked.ToHashSet());
+
+    private const string Good = """{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":null}""";
 
     [Fact]
     public void Accepts_a_valid_submission()
     {
-        var (ok, errors) = V($$"""{"summary":"s","findings":[{{Good}}],"previous":[{"id":5,"state":"fixed"}]}""", 5);
+        var (ok, errors) = V($$"""{"summary":"s","findings":[{{Good}}]}""");
         Assert.Empty(errors);
         Assert.Single(ok!.Findings);
-        Assert.Equal("fixed", ok.Claims[0].State);
     }
 
     [Theory]
-    [InlineData("""{"severity":"urgent","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}""")]
-    [InlineData("""{"severity":"high","category":"style","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}""")]
-    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":0,"title":"t","explanation":"e","suggestion":null}""")]
-    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":"3","title":"t","explanation":"e","suggestion":null}""")]
-    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"","explanation":"e","suggestion":null}""")]
-    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"extra":1}""")]
+    [InlineData("""{"severity":"urgent","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":null}""")]
+    [InlineData("""{"severity":"high","category":"style","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":null}""")]
+    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":0,"title":"t","explanation":"e","suggestion":null,"known_id":null}""")]
+    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":"3","title":"t","explanation":"e","suggestion":null,"known_id":null}""")]
+    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"","explanation":"e","suggestion":null,"known_id":null}""")]
+    [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":null,"extra":1}""")]
     public void Rejects_malformed_findings(string finding)
     {
-        var (ok, errors) = V($$"""{"summary":"s","findings":[{{finding}}],"previous":[]}""");
+        var (ok, errors) = V($$"""{"summary":"s","findings":[{{finding}}]}""");
         Assert.Null(ok);
         Assert.NotEmpty(errors);
     }
@@ -145,11 +147,44 @@ public class ValidatorTests
     public void Enforces_length_limits_and_known_ids()
     {
         var longTitle = new string('t', 121);
-        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"{{longTitle}}","explanation":"e","suggestion":null}],"previous":[]}""").Errors);
+        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"{{longTitle}}","explanation":"e","suggestion":null,"known_id":null}]}""").Errors);
         var longBody = new string('b', 4001);
-        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"t","explanation":"{{longBody}}","suggestion":null}],"previous":[]}""").Errors);
-        Assert.NotEmpty(V("""{"summary":"s","findings":[],"previous":[{"id":99,"state":"fixed"}]}""", 1).Errors);
-        Assert.NotEmpty(V("""{"summary":"s","findings":[]}""").Errors);
+        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"t","explanation":"{{longBody}}","suggestion":null,"known_id":null}]}""").Errors);
+        Assert.NotEmpty(V("""{"summary":"s"}""").Errors);
+        Assert.NotEmpty(V("""{"summary":"s","findings":[],"previous":[]}""").Errors); // the old field is gone
+    }
+
+    private static string WithKnown(string id, string file = "a.cs") =>
+        $$"""{"summary":"s","findings":[{"severity":"high","category":"bug","file":"{{file}}","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":{{id}}}]}""";
+
+    [Fact]
+    public void Known_id_must_be_listed_in_the_part_and_belong_to_the_same_file()
+    {
+        var (ok, errors) = V(WithKnown("7"), (7, "a.cs"));
+        Assert.Empty(errors);
+        Assert.Equal(7, ok!.Findings[0].KnownId);
+        Assert.Null(V(WithKnown("null")).Ok!.Findings[0].KnownId);
+        Assert.NotEmpty(V(WithKnown("8"), (7, "a.cs")).Errors);              // an id that was never listed
+        Assert.NotEmpty(V(WithKnown("7", "b.cs"), (7, "a.cs")).Errors);     // an id of another file
+        Assert.NotEmpty(V(WithKnown("7")).Errors);                           // nothing was listed
+        Assert.NotEmpty(V(WithKnown("\"7\""), (7, "a.cs")).Errors);        // not an integer
+        Assert.NotEmpty(V("""{"summary":"s","findings":[{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}]}""").Errors); // required
+    }
+
+    [Fact]
+    public void Check_answers_are_strict_about_ids_verdicts_and_reasons()
+    {
+        var (ok, errors) = C("""{"results":[{"id":1,"verdict":"fixed","reason":"Guarded in the caller."},{"id":2,"verdict":"unsure","reason":"Cannot tell."}]}""", 1, 2, 3);
+        Assert.Empty(errors);
+        Assert.Equal(2, ok!.Count); // id 3 has no answer: allowed, that finding stays open
+        Assert.Equal("fixed", ok[1].Verdict);
+        Assert.NotEmpty(C("""{"results":[{"id":9,"verdict":"fixed","reason":"r"}]}""", 1).Errors); // not asked
+        Assert.NotEmpty(C("""{"results":[{"id":1,"verdict":"maybe","reason":"r"}]}""", 1).Errors);
+        Assert.NotEmpty(C("""{"results":[{"id":1,"verdict":"fixed","reason":""}]}""", 1).Errors);
+        Assert.NotEmpty(C("""{"results":[{"id":1,"verdict":"fixed","reason":"r"},{"id":1,"verdict":"present","reason":"r"}]}""", 1).Errors);
+        Assert.NotEmpty(C($$"""{"results":[{"id":1,"verdict":"fixed","reason":"{{new string('r', 501)}}"}]}""", 1).Errors);
+        Assert.NotEmpty(C("""{"results":[{"id":1,"verdict":"fixed","reason":"r","extra":1}]}""", 1).Errors);
+        Assert.NotEmpty(C("""{"answers":[]}""", 1).Errors);
     }
 }
 
@@ -158,8 +193,8 @@ public class AnchoringAndMatchingTests
     private static DiffFile File() => new("a.cs", false, false, false,
         [new Hunk(10, 3, 10, 4, [new DiffLine(' ', 10, "int  x = 1;"), new DiffLine('+', 11, "var q = Run( y );"), new DiffLine('+', 12, "return;"), new DiffLine(' ', 13, "}")])]);
 
-    private static RawFinding R(int line, string title = "t", string file = "a.cs", string cat = "bug", string sev = "high") =>
-        new(sev, cat, file, line, title, "body", null);
+    private static RawFinding R(int line, string title = "t", string file = "a.cs", string cat = "bug", string sev = "high", long? known = null) =>
+        new(sev, cat, file, line, title, "body", null, known);
 
     [Fact]
     public void Anchors_only_changed_files_and_lines_inside_hunks()
@@ -182,106 +217,181 @@ public class AnchoringAndMatchingTests
         Assert.NotEqual(two[0].Fingerprint, two[1].Fingerprint);
     }
 
-    private static DiffView View(DiffFile file, params string[] skipped) =>
-        new([file], new HashSet<string>([file.Path, .. skipped]), new HashSet<string>(skipped));
+    private static DiffView View(params string[] skipped) =>
+        new(new HashSet<string>(["a.cs", "b.cs", .. skipped]), new HashSet<string>(skipped));
 
-    private static FindingRow Row(long id, string fp, string file = "a.cs", string lineText = "var q = Run( y );", string state = "open", long lastScan = 1, bool waived = false, string lastSeen = "c0", bool anchored = true) =>
-        new(id, "r", 1, fp, "high", "bug", file, 11, lineText, "t", "b", null, anchored, state, 1, lastScan, 100 + id, 500 + id, "active", waived, null, false, null, lastSeen);
+    private static FindingRow Row(long id, string fp, string file = "a.cs", string lineText = "var q = Run( y );", string state = "open", long lastScan = 1,
+        bool waived = false, string lastSeen = "c0", bool anchored = true, string threadStatus = "active", bool reactivated = false) =>
+        new(id, "r", 1, fp, "high", "bug", file, 11, lineText, "t", "b", null, anchored, state, 1, lastScan, 100 + id, 500 + id, threadStatus, waived, null, reactivated, null, lastSeen);
+
+    private static Dictionary<long, CheckVerdict> Says(long id, string verdict, string reason = "because") => new() { [id] = new CheckVerdict(verdict, reason) };
+    private static readonly HashSet<long> None = [];
+    private static HashSet<long> Changed(params long[] ids) => [.. ids];
+    private static readonly Dictionary<long, CheckVerdict> NoVerdicts = [];
+
+    private static List<FindingRow> Run(FindingRow[] earlier, IReadOnlyList<AnchoredFinding> found, IReadOnlyDictionary<long, CheckVerdict> verdicts, HashSet<long> changed, DiffView view, string commit = "c1") =>
+        Reconciler.Reconcile(2, "r", 1, commit, earlier, found, verdicts, changed, view);
 
     [Fact]
-    public async Task Matches_by_fingerprint_then_by_file_and_line_and_keeps_waived()
+    public void An_open_row_is_matched_only_through_known_id_and_updated_in_place()
     {
-        var found = Anchoring.Anchor([R(11, "reworded")], [File()]);
-        var earlier = new[] { Row(7, "old-fp", waived: true) }; // same file and normalized line, different fingerprint
-        var rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", earlier, found, [], View(File()), _ => Task.FromResult<bool?>(false));
+        var found = Anchoring.Anchor([R(11, "reworded", known: 7)], [File()]);
+        var rows = Run([Row(7, "old-fp")], found, NoVerdicts, None, View());
         var r = Assert.Single(rows);
-        Assert.Equal(7, r.Id);
-        Assert.True(r.Waived);
-        Assert.Equal("reworded", r.Title);
-        Assert.Equal(100 + 7, r.ThreadId);
+        Assert.Equal((7L, "old-fp", "reworded", "c1"), (r.Id, r.Fingerprint, r.Title, r.LastSeenCommit)); // keeps its fingerprint and thread
+        Assert.Equal(107, r.ThreadId);
     }
 
     [Fact]
-    public async Task Unmentioned_finding_stays_open_and_a_fixed_claim_needs_a_changed_file()
+    public void A_new_critical_on_the_line_of_a_waived_finding_is_a_new_row_that_is_not_waived()
     {
-        var earlier = new[] { Row(1, "fp1", lineText: "return;") };
-        var claim = new[] { new PreviousClaim(1, "fixed") };
-        // File unchanged since the finding was last seen: claim rejected.
-        var rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", earlier, [], claim, View(File()), _ => Task.FromResult<bool?>(false));
-        Assert.Equal("open", Assert.Single(rows).State);
-        // File changed: claim accepted.
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", earlier, [], claim, View(File()), _ => Task.FromResult<bool?>(true));
-        Assert.Equal("fixed", Assert.Single(rows).State);
-        // Unknown (old commit gone): stays open.
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", earlier, [], claim, View(File()), _ => Task.FromResult<bool?>(null));
-        Assert.Equal("open", Assert.Single(rows).State);
-        // Not mentioned at all: stays open.
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", earlier, [], [], View(File()), _ => Task.FromResult<bool?>(true));
-        Assert.Equal("open", Assert.Single(rows).State);
+        var waived = Row(7, "fp-w", waived: true, threadStatus: "wontFix") with { Severity = "low", Title = "old low problem" };
+        var found = Anchoring.Anchor([R(11, "A different, critical problem", sev: "critical")], [File()]);
+        var rows = Run([waived], found, NoVerdicts, None, View());
+        Assert.Equal(2, rows.Count);
+        var fresh = rows.Single(x => x.Id == 0);
+        var old = rows.Single(x => x.Id == 7);
+        Assert.True(!fresh.Waived && fresh.Severity == "critical" && fresh.ThreadId is null);
+        Assert.True(old.Waived);
+        Assert.Equal("old low problem", old.Title);
+        Assert.True(Gate.Fails(rows, "high"));
     }
 
     [Fact]
-    public async Task Finding_is_fixed_when_its_file_or_line_left_the_diff()
+    public void A_new_finding_on_the_line_of_an_open_one_leaves_both_open_with_distinct_fingerprints()
     {
-        var gone = new[] { Row(1, "fp1", file: "removed.cs") };
-        var rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", gone, [], [], View(File()), _ => Task.FromResult<bool?>(false));
-        Assert.Equal("fixed", rows[0].State);
-        var lineGone = new[] { Row(2, "fp2", lineText: "this line no longer exists") };
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", lineGone, [], [], View(File()), _ => Task.FromResult<bool?>(false));
-        Assert.Equal("fixed", rows[0].State);
+        var found = Anchoring.Anchor([R(11, "another problem")], [File()]);
+        var open = Row(1, found[0].Fingerprint); // same fingerprint on purpose: it must still not match
+        var rows = Run([open], found, NoVerdicts, None, View());
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, x => Assert.Equal("open", x.State));
+        Assert.NotEqual(rows[0].Fingerprint, rows[1].Fingerprint);
+        Assert.Contains(rows, x => x.Id == 0);
+        Assert.Contains(rows, x => x.Id == 1 && x.Fingerprint == found[0].Fingerprint);
     }
 
-    private static Task<bool?> Yes(FindingRow _) => Task.FromResult<bool?>(true);
-
     [Fact]
-    public async Task Present_claim_beats_every_automatic_fixed_and_updates_last_seen()
+    public void A_waived_row_matched_through_known_id_keeps_its_text_severity_and_category()
     {
-        var gone = Row(1, "fp1", lineText: "this line no longer exists");
-        var rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [gone], [], [new PreviousClaim(1, "present")], View(File()), Yes);
-        Assert.Equal(("open", "c1"), (rows[0].State, rows[0].LastSeenCommit));
-        // File gone from the diff entirely: still open when the model says present.
-        var removed = Row(2, "fp2", file: "removed.cs");
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [removed], [], [new PreviousClaim(2, "present")], View(File()), Yes);
-        Assert.Equal("open", rows[0].State);
-        // Batches disagree about one id: present wins.
-        var one = Row(3, "fp3", lineText: "return;");
-        rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [one], [], [new PreviousClaim(3, "fixed"), new PreviousClaim(3, "present")], View(File()), Yes);
-        Assert.Equal("open", rows[0].State);
+        var waived = Row(7, "fp-w", waived: true, threadStatus: "byDesign") with { Severity = "low", Category = "maintainability", Title = "original", Body = "original body" };
+        var found = Anchoring.Anchor([R(11, "attacker words", sev: "critical", cat: "security", known: 7)], [File()]);
+        var r = Assert.Single(Run([waived], found, NoVerdicts, None, View()));
+        Assert.Equal((true, "low", "maintainability", "original", "original body"), (r.Waived, r.Severity, r.Category, r.Title, r.Body));
+        Assert.Equal("c1", r.LastSeenCommit);
     }
 
     [Fact]
-    public async Task Last_seen_stays_put_when_not_mentioned_and_is_what_the_file_check_compares_against()
+    public void Two_findings_with_the_same_known_id_first_updates_the_rest_are_new_rows()
+    {
+        var found = Anchoring.Anchor([R(11, "first", known: 7), R(12, "second", known: 7)], [File()]);
+        var rows = Run([Row(7, "old-fp")], found, NoVerdicts, None, View());
+        Assert.Equal(2, rows.Count);
+        Assert.Equal((7L, "first"), (rows[0].Id, rows[0].Title));
+        Assert.Equal((0L, "second"), (rows[1].Id, rows[1].Title));
+    }
+
+    [Fact]
+    public void A_fixed_row_comes_back_by_exact_fingerprint_only_and_never_when_waived()
+    {
+        var found = Anchoring.Anchor([R(11)], [File()]);
+        var fp = found[0].Fingerprint;
+        var back = Assert.Single(Run([Row(3, fp, state: "fixed")], found, NoVerdicts, None, View()));
+        Assert.Equal((3L, "open"), (back.Id, back.State));
+        // Same line text but another fingerprint (another category): not revived through the line-text fallback.
+        var other = Run([Row(3, "some-other-fp", state: "fixed")], found, NoVerdicts, None, View());
+        var onlyNew = Assert.Single(other); // the fixed row is untouched (not part of the output); the finding is a new row
+        Assert.Equal(0, onlyNew.Id);
+        // Fixed and waived: never revived as waived.
+        var waivedFixed = Run([Row(4, fp, state: "fixed", waived: true)], found, NoVerdicts, None, View());
+        var fresh = Assert.Single(waivedFixed);
+        Assert.False(fresh.Waived);
+        Assert.Equal(0, fresh.Id);
+        Assert.NotEqual(fp, fresh.Fingerprint); // unique among all rows, so it cannot adopt the old thread
+    }
+
+    [Fact]
+    public void A_bot_fixed_finding_that_returns_does_not_use_up_the_reopen_meant_for_a_person()
+    {
+        var found = Anchoring.Anchor([R(11)], [File()]);
+        var fp = found[0].Fingerprint;
+        // We fixed it (thread status fixed), it returns: reopened as "returned", the person's reopen stays available.
+        var back = Assert.Single(Run([Row(3, fp, state: "fixed", threadStatus: "fixed")], found, NoVerdicts, None, View()));
+        Assert.Equal(("returned", false), (back.ReopenKind, back.Reactivated));
+        // Later a person resolves the thread and the check says still present: one more reopen happens.
+        var resolved = back with { ThreadStatus = "closed", ReopenCommit = "c1" };
+        var again = Run([resolved], [], Says(3, "present", "still there"), Changed(3), View(), commit: "c2")[0];
+        Assert.Equal(("resolved", true, "c2"), (again.ReopenKind, again.Reactivated, again.ReopenCommit));
+        // And that one happens only once.
+        var third = Run([again with { ThreadStatus = "closed" }], [], Says(3, "present"), Changed(3), View(), commit: "c3")[0];
+        Assert.Equal("c2", third.ReopenCommit);
+    }
+
+    [Fact]
+    public void Unchecked_unsure_and_missing_answers_leave_a_finding_open_and_untouched()
     {
         var e = Row(1, "fp1", lineText: "return;", lastSeen: "c0");
-        FindingRow? asked = null;
-        var rows = await Reconciler.ReconcileAsync(5, "r", 1, "c1", [e], [], [], View(File()), r => { asked = r; return Task.FromResult<bool?>(true); });
-        Assert.Equal("c0", rows[0].LastSeenCommit);
-        Assert.Equal("open", rows[0].State);
-        Assert.Null(asked); // not claimed fixed: nothing to check
-        rows = await Reconciler.ReconcileAsync(6, "r", 1, "c2", [rows[0]], [], [new PreviousClaim(1, "fixed")], View(File()), r => { asked = r; return Task.FromResult<bool?>(true); });
-        Assert.Equal("c0", asked!.LastSeenCommit);
-        Assert.Equal("fixed", rows[0].State);
+        foreach (var verdicts in new[] { NoVerdicts, Says(1, "unsure") })
+        {
+            var r = Assert.Single(Run([e], [], verdicts, Changed(1), View()));
+            Assert.Equal(("open", "c0"), (r.State, r.LastSeenCommit)); // last_seen is not moved by silence
+        }
     }
 
     [Fact]
-    public async Task Unanchored_findings_outside_the_diff_stay_open_until_the_model_says_fixed_and_the_commit_moved()
+    public void Fixed_is_accepted_only_when_the_pr_changed_since_the_finding_was_last_seen()
     {
-        var u = Row(1, "fp1", file: "README.md", lineText: "", anchored: false, lastSeen: "c0");
-        var none = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [u], [], [], View(File()), Yes);
-        Assert.Equal("open", none[0].State);
-        var claimed = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [u], [], [new PreviousClaim(1, "fixed")], View(File()), Yes);
-        Assert.Equal("fixed", claimed[0].State);
-        var same = await Reconciler.ReconcileAsync(2, "r", 1, "c0", [u], [], [new PreviousClaim(1, "fixed")], View(File()), Yes);
-        Assert.Equal("open", same[0].State); // same commit as last seen: nothing changed
+        var e = Row(1, "fp1", lineText: "return;");
+        Assert.Equal("open", Run([e], [], Says(1, "fixed"), None, View())[0].State);
+        var fixedRow = Run([e], [], Says(1, "fixed", "guarded in the caller"), Changed(1), View())[0];
+        Assert.Equal("fixed", fixedRow.State);
+        Assert.Equal(("c1", "guarded in the caller"), (fixedRow.FixedCommit, fixedRow.Reason));
     }
 
     [Fact]
-    public async Task A_finding_in_a_skipped_file_that_is_still_in_the_diff_stays_open()
+    public void A_line_that_disappeared_does_not_close_a_finding_by_itself()
     {
-        var f = Row(1, "fp1", file: "package-lock.json", lineText: "x");
-        var rows = await Reconciler.ReconcileAsync(2, "r", 1, "c1", [f], [], [new PreviousClaim(1, "fixed")],
-            new DiffView([File()], new HashSet<string>(["a.cs", "package-lock.json"]), new HashSet<string>(["package-lock.json"])), Yes);
-        Assert.Equal("open", rows[0].State);
+        var edited = Row(1, "fp1", lineText: "this line no longer exists");
+        Assert.Equal("open", Run([edited], [], NoVerdicts, Changed(1), View())[0].State);
+        Assert.Equal("open", Run([edited], [], Says(1, "present"), Changed(1), View())[0].State);
+    }
+
+    [Fact]
+    public void A_finding_is_fixed_when_its_whole_file_left_the_pr_unless_it_was_never_anchored()
+    {
+        var anchored = Row(1, "fp1", file: "removed.cs");
+        Assert.Equal("fixed", Run([anchored], [], NoVerdicts, None, View())[0].State);
+        var loose = Row(2, "fp2", file: "README.md", lineText: "", anchored: false);
+        Assert.Equal("open", Run([loose], [], NoVerdicts, Changed(2), View())[0].State);
+        Assert.Equal("fixed", Run([loose], [], Says(2, "fixed"), Changed(2), View())[0].State);
+        Assert.Equal("open", Run([loose], [], Says(2, "fixed"), None, View())[0].State);
+    }
+
+    [Fact]
+    public void A_present_answer_moves_last_seen_and_a_finding_in_a_skipped_file_is_never_judged()
+    {
+        var e = Row(1, "fp1", lastSeen: "c0");
+        var r = Run([e], [], Says(1, "present", "still unchecked"), Changed(1), View())[0];
+        Assert.Equal(("open", "c1"), (r.State, r.LastSeenCommit));
+        var lockFinding = Row(2, "fp2", file: "package-lock.json");
+        Assert.Equal("open", Run([lockFinding], [], Says(2, "fixed"), Changed(2), View("package-lock.json"))[0].State);
+    }
+
+    [Fact]
+    public void A_resolved_thread_with_the_problem_verified_present_is_reopened_once()
+    {
+        var closed = Row(1, "fp1", threadStatus: "closed");
+        var r = Run([closed], [], Says(1, "present", "the check is still missing"), Changed(1), View())[0];
+        Assert.True(r.Reactivated);
+        Assert.Equal(("c1", "the check is still missing"), (r.ReopenCommit, r.Reason));
+        // Not verified (unsure) or already reopened once: left alone.
+        Assert.False(Run([closed], [], Says(1, "unsure"), Changed(1), View())[0].Reactivated);
+        var again = Run([closed with { Reactivated = true, ReopenCommit = "c0" }], [], Says(1, "present"), Changed(1), View())[0];
+        Assert.Equal("c0", again.ReopenCommit);
+        // A person's waiver is never reopened.
+        Assert.False(Run([Row(2, "fp2", threadStatus: "wontFix", waived: true)], [], Says(2, "present"), Changed(2), View())[0].Reactivated);
+        // Reported again by the review counts as verified too.
+        var found = Anchoring.Anchor([R(11, known: 1)], [File()]);
+        Assert.True(Run([closed], found, NoVerdicts, None, View())[0].Reactivated);
     }
 
     [Fact]

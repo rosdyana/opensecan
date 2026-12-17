@@ -5,14 +5,17 @@ namespace PrScan.Data;
 public sealed class ScanStore(Db db, TimeProvider time)
 {
     private const string Cols = "id, repo_id, pr_id, source_commit, target_ref, title, status, attempt, trigger_kind, provider, model, queued_at, started_at, " +
-        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by";
+        "finished_at, summary, error, gate_result, input_tokens, output_tokens, tool_calls, published, iteration_id, requested_by, merge_base, config_hash, review_kind, review_note";
 
     internal static ScanRow Map(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt32(7),
         r.GetString(8), r.Str(9), r.Str(10), r.Time(11)!.Value, r.Time(12), r.Time(13), r.Str(14), r.Str(15), r.Str(16),
-        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22));
+        r.GetInt64(17), r.GetInt64(18), r.GetInt32(19), r.GetInt32(20) == 1, r.NullableInt64(21), r.Str(22), r.Str(23), r.Str(24), r.Str(25), r.Str(26));
 
     private string Now => Sql.Utc(time.GetUtcNow());
+
+    /// <summary>What a finished scan remembers for the next one: how it was reviewed and the blob ids of every file of its diff.</summary>
+    public sealed record ReviewRecord(string? MergeBase, string? ConfigHash, string? Kind, string? Note, IReadOnlyList<ScanFile> Files);
 
     public sealed record EnqueueResult(ScanRow? Scan, IReadOnlyList<long> SupersededRunning);
 
@@ -145,6 +148,22 @@ public sealed class ScanStore(Db db, TimeProvider time)
         return (await Sql.QueryAsync(c, $"SELECT {Cols} FROM scans WHERE repo_id=$r AND pr_id=$p{filter} ORDER BY id DESC LIMIT 1", Map, a, ct: ct)).FirstOrDefault();
     }
 
+    /// <summary>The latest scan of the PR before this one that ended with a result or an error. Superseded and outdated scans never reviewed anything.</summary>
+    public async Task<ScanRow?> PreviousFinishedAsync(string repoId, int prId, long beforeId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        return (await Sql.QueryAsync(c,
+            $"SELECT {Cols} FROM scans WHERE repo_id=$r AND pr_id=$p AND id<$b AND status IN ('succeeded','failed','error') ORDER BY id DESC LIMIT 1",
+            Map, [("$r", repoId), ("$p", prId), ("$b", beforeId)], ct: ct)).FirstOrDefault();
+    }
+
+    public async Task<List<ScanFile>> FilesAsync(long scanId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenAsync(ct);
+        return await Sql.QueryAsync(c, "SELECT path, base_blob, source_blob, outcome FROM scan_files WHERE scan_id=$s ORDER BY path",
+            r => new ScanFile(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), [("$s", scanId)], ct: ct);
+    }
+
     /// <summary>Finished scans whose results were never fully posted (a crash between saving and publishing).</summary>
     public async Task<List<ScanRow>> ListUnpublishedAsync(CancellationToken ct = default)
     {
@@ -205,13 +224,15 @@ public sealed class ScanStore(Db db, TimeProvider time)
 
     /// <summary>Saves findings, links and skipped files in one transaction together with the scan result.</summary>
     public async Task<bool> SaveResultAsync(long scanId, string status, string? summary, string gate, long inTokens, long outTokens,
-        int toolCalls, IReadOnlyList<FindingRow> findings, IReadOnlyList<SkippedFile> skipped, CancellationToken ct = default)
+        int toolCalls, IReadOnlyList<FindingRow> findings, IReadOnlyList<SkippedFile> skipped, ReviewRecord review, CancellationToken ct = default)
     {
         await using var c = await db.OpenAsync(ct);
         await using var tx = (SqliteTransaction)await c.BeginTransactionAsync(ct);
         var ok = await Sql.ExecAsync(c,
-            "UPDATE scans SET status=$s, summary=$m, gate_result=$g, input_tokens=$a, output_tokens=$b, tool_calls=$k, finished_at=$t WHERE id=$i AND status='running'",
-            [("$s", status), ("$m", summary), ("$g", gate), ("$a", inTokens), ("$b", outTokens), ("$k", toolCalls), ("$t", Now), ("$i", scanId)], tx, ct) > 0;
+            "UPDATE scans SET status=$s, summary=$m, gate_result=$g, input_tokens=$a, output_tokens=$b, tool_calls=$k, finished_at=$t, " +
+            "merge_base=$mb, config_hash=$ch, review_kind=$rk, review_note=$rn WHERE id=$i AND status='running'",
+            [("$s", status), ("$m", summary), ("$g", gate), ("$a", inTokens), ("$b", outTokens), ("$k", toolCalls), ("$t", Now), ("$i", scanId),
+             ("$mb", review.MergeBase), ("$ch", review.ConfigHash), ("$rk", review.Kind), ("$rn", review.Note)], tx, ct) > 0;
         if (!ok) return false;
         foreach (var f in findings)
         {
@@ -219,6 +240,9 @@ public sealed class ScanStore(Db db, TimeProvider time)
             await Sql.ExecAsync(c, "INSERT OR REPLACE INTO scan_findings (scan_id, finding_id, state) VALUES ($s,$f,$st)",
                 [("$s", scanId), ("$f", id), ("$st", f.State)], tx, ct);
         }
+        foreach (var f in review.Files)
+            await Sql.ExecAsync(c, "INSERT OR REPLACE INTO scan_files (scan_id, path, base_blob, source_blob, outcome) VALUES ($s,$p,$b,$o,$u)",
+                [("$s", scanId), ("$p", f.Path), ("$b", f.BaseBlob), ("$o", f.SourceBlob), ("$u", f.Outcome)], tx, ct);
         foreach (var s in skipped)
             await Sql.ExecAsync(c, "INSERT INTO skipped_files (scan_id, path, reason) VALUES ($s,$p,$r)",
                 [("$s", scanId), ("$p", s.Path), ("$r", s.Reason)], tx, ct);
@@ -238,6 +262,7 @@ public sealed class ScanStore(Db db, TimeProvider time)
         (string, object?)[] a = [("$c", cut)];
         await Sql.ExecAsync(c, $"DELETE FROM scan_findings WHERE scan_id IN ({victims})", a, tx, ct);
         await Sql.ExecAsync(c, $"DELETE FROM skipped_files WHERE scan_id IN ({victims})", a, tx, ct);
+        await Sql.ExecAsync(c, $"DELETE FROM scan_files WHERE scan_id IN ({victims})", a, tx, ct);
         var n = await Sql.ExecAsync(c, $"DELETE FROM scans WHERE id IN ({victims})", a, tx, ct);
         await Sql.ExecAsync(c, "DELETE FROM findings WHERE id NOT IN (SELECT finding_id FROM scan_findings)", tx: tx, ct: ct);
         await Sql.ExecAsync(c, "DELETE FROM pr_state WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.repo_id=pr_state.repo_id AND s.pr_id=pr_state.pr_id)", tx: tx, ct: ct);

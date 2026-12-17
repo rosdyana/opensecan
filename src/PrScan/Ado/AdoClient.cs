@@ -112,6 +112,11 @@ public sealed class AdoClient : IAdoClient
             ?? throw new AdoException("Azure DevOps returned no thread");
     }
 
+    // POST is not retried: after a timeout the caller looks for the reply's marker before posting again.
+    public Task AddCommentAsync(string repoId, int prId, int threadId, string content, CancellationToken ct) =>
+        SendAsync<object>(HttpMethod.Post, $"_apis/git/repositories/{Seg(repoId)}/pullrequests/{prId}/threads/{threadId}/comments",
+            new { content, parentCommentId = 1, commentType = 1 }, false, ct);
+
     public Task SetThreadStatusAsync(string repoId, int prId, int threadId, string status, CancellationToken ct) =>
         SendAsync<object>(new HttpMethod("PATCH"), $"_apis/git/repositories/{Seg(repoId)}/pullrequests/{prId}/threads/{threadId}", new { status }, true, ct);
 

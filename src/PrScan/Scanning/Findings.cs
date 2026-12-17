@@ -10,14 +10,23 @@ public static class Severities
 }
 
 /// <summary>A finding exactly as the model submitted it, after validation.</summary>
-public sealed record RawFinding(string Severity, string Category, string File, int Line, string Title, string Explanation, string? Suggestion);
+public sealed record RawFinding(string Severity, string Category, string File, int Line, string Title, string Explanation, string? Suggestion, long? KnownId = null);
 
-/// <summary>The model's verdict on an earlier open finding.</summary>
-public sealed record PreviousClaim(long Id, string State);
+/// <summary>The checker's answer for one earlier finding: fixed, present or unsure, with a short reason.</summary>
+public sealed record CheckVerdict(string Verdict, string Reason);
+
+public static class Verdicts
+{
+    public const string Fixed = "fixed", Present = "present", Unsure = "unsure";
+    public static readonly string[] All = [Fixed, Present, Unsure];
+}
 
 /// <summary>What the prompt tells the model about earlier findings of the same PR.</summary>
+/// <summary>What the checker is shown for one earlier finding.</summary>
+public sealed record CheckItem(long Id, string File, int Line, string Severity, string Title, string Body, string LineText, string Hint, string OldCode, string Change);
+
 public sealed record EarlierFinding(long Id, string File, int Line, string Severity, string Title, bool Waived);
 
 public sealed record ReviewResult(
-    string Summary, IReadOnlyList<RawFinding> Findings, IReadOnlyList<PreviousClaim> Claims,
-    IReadOnlyList<Skipped> Skipped, long InputTokens, long OutputTokens, int ToolCalls);
+    string Summary, IReadOnlyList<RawFinding> Findings,
+    IReadOnlyList<Skipped> Skipped);

@@ -133,9 +133,16 @@ public class GitAndToolTests : IAsyncLifetime
     public async Task File_changed_between_commits_and_unknown_old_commit()
     {
         var git = _h.Get<GitService>();
-        Assert.True(await git.FileChangedBetweenAsync(_h.Ado.RepoId, _h.MainSha, _h.FeatureSha, "src/app.cs", default));
-        Assert.False(await git.FileChangedBetweenAsync(_h.Ado.RepoId, _h.MainSha, _h.FeatureSha, "README.md", default));
-        Assert.Null(await git.FileChangedBetweenAsync(_h.Ado.RepoId, new string('a', 40), _h.FeatureSha, "README.md", default));
+        var paths = await git.ChangedPathsBetweenAsync(_h.Ado.RepoId, _h.MainSha, _h.FeatureSha, default);
+        Assert.Contains("src/app.cs", paths!);
+        Assert.DoesNotContain("README.md", paths!);
+        Assert.Null(await git.ChangedPathsBetweenAsync(_h.Ado.RepoId, new string('a', 40), _h.FeatureSha, default));
+        Assert.True(await git.CommitExistsAsync(_h.Ado.RepoId, _h.FeatureSha, default));
+        Assert.False(await git.CommitExistsAsync(_h.Ado.RepoId, new string('a', 40), default));
+        var diff = await git.FileDiffBetweenAsync(_h.Ado.RepoId, _h.MainSha, _h.FeatureSha, "src/app.cs", 4000, default);
+        Assert.Contains("SELECT", diff!);
+        Assert.Contains("SELECT", (await git.ReadTextAsync(_h.Ado.RepoId, _h.FeatureSha, "src/app.cs", default))!);
+        Assert.Null(await git.ReadTextAsync(_h.Ado.RepoId, _h.FeatureSha, "missing.cs", default));
     }
 
     [Fact]
@@ -325,7 +332,10 @@ public class DataTests : IAsyncLifetime
         var scan = (await Scans.EnqueueAsync(R, 1, "A", "refs/heads/main", "t", "hook", false, null)).Scan!;
         await Scans.ClaimNextAsync();
         var row = new FindingRow(0, R, 1, "fp", "high", "bug", "a.cs", 3, "x", "t", "b", null, true, "open", scan.Id, scan.Id, null, null, null, false, null, false, null, "commit-A");
-        Assert.True(await Scans.SaveResultAsync(scan.Id, "failed", "s", "failed", 1, 1, 0, [row], []));
+        Assert.True(await Scans.SaveResultAsync(scan.Id, "failed", "s", "failed", 1, 1, 0, [row], [], new ScanStore.ReviewRecord("mb", "ch", "full", "n", [new ScanFile("a.cs", "b1", "s1", "reviewed")])));
+        var files = await Scans.FilesAsync(scan.Id);
+        Assert.Equal(("b1", "s1"), (files[0].BaseBlob, files[0].SourceBlob));
+        Assert.Equal(("full", "ch"), ((await Scans.GetAsync(scan.Id))!.ReviewKind, (await Scans.GetAsync(scan.Id))!.ConfigHash));
         Assert.Equal("commit-A", Assert.Single(await _h.Get<FindingStore>().ListForPrAsync(R, 1)).LastSeenCommit);
     }
 

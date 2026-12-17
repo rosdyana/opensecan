@@ -17,12 +17,12 @@ public sealed class ScanPublisher(
 {
     public string ReportUrl(long scanId) => options.Value.PublicBaseUrl.TrimEnd('/') + "/scans/" + scanId;
 
-    /// <summary>Posts threads, summary and the final status. <c>reactivate</c> is true only for a completed new scan: then closed threads of still-open findings are reactivated once.</summary>
-    public async Task PublishAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, bool reactivate, CancellationToken ct)
+    /// <summary>Posts threads, replies, the summary and the final status. Safe to run again after a crash: nothing is posted twice.</summary>
+    public async Task PublishAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, CancellationToken ct)
     {
         var ourId = await self.GetAsync(ct);
         var threads = (await ado.ListThreadsAsync(repo.Id, pr.PullRequestId, ct)).Where(t => BotIdentity.IsOurs(t, ourId)).ToList();
-        var rows = await sync.SyncAsync(repo.Id, pr.PullRequestId, await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct), threads, reactivate, ct);
+        var rows = await sync.SyncAsync(repo.Id, pr.PullRequestId, await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct), threads, ct);
 
         var iteration = scan.IterationId is { } it ? (int)it : await LatestIterationAsync(repo.Id, pr.PullRequestId, ct);
         var changeIds = await ChangeIdsAsync(repo.Id, pr.PullRequestId, iteration, ct);
@@ -30,7 +30,7 @@ public sealed class ScanPublisher(
         foreach (var row in rows)
         {
             ct.ThrowIfCancellationRequested();
-            await PublishFindingAsync(scan, repo, pr, row, threads, changeIds, iteration, ct);
+            await PublishFindingAsync(scan, repo, pr, row, threads, changeIds, iteration, ourId, ct);
         }
 
         // Re-read so the summary and gate see thread ids and waivers as they are now.
@@ -67,7 +67,7 @@ public sealed class ScanPublisher(
     private static IEnumerable<FindingRow> OpenRows(IEnumerable<FindingRow> rows) => rows.Where(r => r.State == FindingState.Open && !r.Waived);
 
     private async Task PublishFindingAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, FindingRow row, List<AdoThread> threads,
-        Dictionary<string, int> changeIds, int iteration, CancellationToken ct)
+        Dictionary<string, int> changeIds, int iteration, string ourId, CancellationToken ct)
     {
         var prId = pr.PullRequestId;
         if (row.State == FindingState.Fixed)
@@ -77,6 +77,9 @@ public sealed class ScanPublisher(
                 await ado.SetThreadStatusAsync(repo.Id, prId, (int)tid, "fixed", ct);
                 await findings.UpdateThreadStateAsync(row with { ThreadStatus = "fixed" }, ct);
             }
+            if (row is { ThreadId: { } fixedThread, FixedCommit: { } fixedIn })
+                await EnsureReplyAsync(repo, prId, threads, row, (int)fixedThread, $"fixed:{row.Id}:{fixedIn}", ourId,
+                    $"Fixed in commit {Short(fixedIn)}: {MarkdownSanitizer.Neutralize(row.Reason ?? "the problem is gone")}", ct);
             return;
         }
 
@@ -85,11 +88,14 @@ public sealed class ScanPublisher(
         var hash = Hash(content);
         if (row.ThreadId is { } existing && row.CommentId is { } cid)
         {
+            var current = row;
             if (row.RenderedHash != hash)
             {
                 await ado.UpdateCommentAsync(repo.Id, prId, (int)existing, (int)cid, content, ct);
-                await findings.UpdateThreadStateAsync(row with { RenderedHash = hash }, ct);
+                current = row with { RenderedHash = hash };
+                await findings.UpdateThreadStateAsync(current, ct);
             }
+            await ReopenAsync(repo, prId, current, threads, ourId, ct);
             return;
         }
         if (row.Waived) return;
@@ -108,7 +114,56 @@ public sealed class ScanPublisher(
         if (comment is null) throw new AdoException("Azure DevOps returned a thread without a comment");
         // Saved at once: from here on the id survives a crash.
         await findings.SetThreadAsync(row.Id, found.Id, comment.Id, hash, ct);
+        await ReopenAsync(repo, prId, row with { ThreadId = found.Id, CommentId = comment.Id, RenderedHash = hash }, threads, ourId, ct);
     }
+
+    /// <summary>
+    /// A person resolved the thread and a scan verified the problem is still there: reopen it once and say why. The reply carries a
+    /// marker, so a restart or a second publish finds it and does nothing; an already active thread is not touched.
+    /// </summary>
+    private async Task ReopenAsync(RepoRow repo, int prId, FindingRow row, List<AdoThread> threads, string ourId, CancellationToken ct)
+    {
+        if (row is not { State: FindingState.Open, ThreadId: { } tid, ReopenCommit: { } commit } || row.Waived) return;
+        var key = $"reopen:{row.Id}:{row.ReopenKind ?? "resolved"}:{commit}";
+        var thread = threads.FirstOrDefault(t => t.Id == tid);
+        if (thread is null || row.LastReplyKey == key || HasReply(thread, key, ourId)) return;
+        if (thread.Status is "closed" or "fixed")
+        {
+            await ado.SetThreadStatusAsync(repo.Id, prId, thread.Id, "active", ct);
+            await findings.UpdateThreadStateAsync(row with { ThreadStatus = "active" }, ct);
+        }
+        var what = row.ReopenKind == "returned" ? "this problem came back in" : "this problem is still present in";
+        await EnsureReplyAsync(repo, prId, threads, row, thread.Id, key, ourId,
+            $"Reopened: {what} commit {Short(commit)}. {MarkdownSanitizer.Neutralize(row.Reason ?? "")}".TrimEnd(), ct);
+    }
+
+    private static string Marker(string key) => $"<!-- prscan:reply:{key} -->";
+
+    private static bool HasReply(AdoThread thread, string key, string ourId) =>
+        thread.Comments?.Any(c => c.Author?.Id == ourId && c.Content?.Contains(Marker(key), StringComparison.Ordinal) == true) == true;
+
+    /// <summary>
+    /// Posts a reply unless it was posted before: either a comment of ours with the same marker is in the thread, or the key is stored
+    /// on the finding. The stored key covers a deleted reply, which Azure DevOps returns without its content (and marker).
+    /// </summary>
+    private async Task EnsureReplyAsync(RepoRow repo, int prId, List<AdoThread> threads, FindingRow row, int threadId, string key, string ourId, string text, CancellationToken ct)
+    {
+        var thread = threads.FirstOrDefault(t => t.Id == threadId);
+        if (thread is null || row.LastReplyKey == key || HasReply(thread, key, ourId)) return;
+        var content = text + "\n\n<sub>AI scan</sub>\n" + Marker(key);
+        try { await ado.AddCommentAsync(repo.Id, prId, threadId, content, ct); }
+        catch (AdoException e) when (e.Transient)
+        {
+            // The POST may have worked even though the answer was lost: look for the marker before posting again.
+            var again = (await ado.ListThreadsAsync(repo.Id, prId, ct)).FirstOrDefault(t => t.Id == threadId);
+            if (again is not null && HasReply(again, key, ourId)) { await findings.SetReplyKeyAsync(row.Id, key, ct); return; }
+            await ado.AddCommentAsync(repo.Id, prId, threadId, content, ct);
+        }
+        await findings.SetReplyKeyAsync(row.Id, key, ct);
+        thread.Comments?.Add(new AdoComment(int.MaxValue - (thread.Comments.Count), content, new AdoIdentity(ourId, null, null), "text", false));
+    }
+
+    private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];
 
     private async Task<AdoThread> CreateOnceAsync(RepoRow repo, int prId, string content, NewThreadPosition? pos,
         Dictionary<string, string> props, string status, string fingerprint, string kind, List<AdoThread> threads, CancellationToken ct)
@@ -166,6 +221,8 @@ public sealed class ScanPublisher(
         var fixedN = rows.Count(r => r.State == FindingState.Fixed);
         sb.Append($"\nWaived: {waived}. Fixed: {fixedN}.\n\n");
 
+        if (!string.IsNullOrWhiteSpace(scan.ReviewKind))
+            sb.Append($"Review: **{scan.ReviewKind}**. {MarkdownSanitizer.Neutralize(scan.ReviewNote ?? "")}\n\n");
         if (!string.IsNullOrWhiteSpace(scan.Summary)) sb.Append(MarkdownSanitizer.Neutralize(scan.Summary)).Append("\n\n");
 
         // Every open finding normally has a thread; only one that could not get one is told here.

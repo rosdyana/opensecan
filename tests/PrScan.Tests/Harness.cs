@@ -183,7 +183,7 @@ public sealed class Harness : IAsyncDisposable
     public async Task<ScanRow> ScanAsync(bool rescan = false)
     {
         var q = Get<ScanQueue>();
-        var made = await q.EnqueueAsync(Ado.RepoId, Ado.PrId, Ado.SourceCommit, Ado.TargetRef, Ado.Title, "test", rescan);
+        var made = await q.EnqueueAsync(Ado.RepoId, Ado.PrId, Ado.SourceCommit, Ado.TargetRef, Ado.Title, rescan ? "rescan" : "test", rescan);
         Assert.NotNull(made);
         var claimed = await Get<ScanStore>().ClaimNextAsync();
         Assert.NotNull(claimed);

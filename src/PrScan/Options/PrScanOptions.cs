@@ -58,6 +58,10 @@ public sealed class ProviderOptions
     public int MaxOutputTokens { get; set; } = 16_000;
     public int RequestTimeoutSeconds { get; set; } = 300;
     public string Effort { get; set; } = "high";
+    /// <summary>Requests in flight at once, shared by every scan. Unset means 4 for Foundry and 1 for the OpenAI type.</summary>
+    public int? MaxParallelRequests { get; set; }
+
+    public int EffectiveMaxParallelRequests => MaxParallelRequests ?? (Type == "Foundry" ? 4 : 1);
 }
 
 /// <summary>Read by the sign-in stage; only bound here.</summary>

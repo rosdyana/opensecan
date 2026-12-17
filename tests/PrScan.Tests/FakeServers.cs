@@ -76,7 +76,7 @@ public sealed class FakeAdo : LoopbackServer
     public List<JsonObject> Threads { get; } = [];
     public List<StatusPost> Statuses { get; } = [];
     public Func<HttpContext, bool>? Intercept;
-    public bool LoseNextThreadResponse;
+    public bool LoseNextThreadResponse, LoseNextCommentResponse;
     private int _nextThread = 100, _nextComment = 500;
     private readonly object _l = new();
 
@@ -107,6 +107,25 @@ public sealed class FakeAdo : LoopbackServer
                 ["author"] = new JsonObject { ["id"] = "human-2", ["displayName"] = who },
             });
         }
+    }
+
+    /// <summary>A person deletes the last comment of a thread: Azure DevOps keeps it, flagged deleted and without its content.</summary>
+    public void DeleteLastComment(int threadId)
+    {
+        lock (_l)
+        {
+            var c = (JsonObject)((JsonArray)Threads.First(t => (int)t["id"]! == threadId)["comments"]!).Last()!;
+            c.Remove("content");
+            c["isDeleted"] = true;
+        }
+    }
+
+    /// <summary>Texts of the replies the bot left in a thread (everything after the first comment that is not a system note).</summary>
+    public List<string> Replies(int threadId)
+    {
+        lock (_l)
+            return ((JsonArray)Threads.First(t => (int)t["id"]! == threadId)["comments"]!).Skip(1)
+                .Where(c => c!["commentType"]!.ToString() == "text" && c["content"] is not null).Select(c => c!["content"]!.ToString()).ToList();
     }
 
     public List<JsonObject> FindingThreads() { lock (_l) return Threads.Where(t => ((JsonObject)t["properties"]!).ContainsKey("PrScan.Fingerprint") && t["properties"]!["PrScan.Kind"]!["$value"]!.ToString() == "finding").ToList(); }
@@ -169,6 +188,23 @@ public sealed class FakeAdo : LoopbackServer
             await Json(ctx, t.ToJsonString());
             return;
         }
+        var cm = System.Text.RegularExpressions.Regex.Match(rest, $@"^/{PrId}/threads/(\d+)/comments$");
+        if (cm.Success && m == "POST")
+        {
+            var j = JsonNode.Parse(body)!.AsObject();
+            lock (_l)
+            {
+                var t = Threads.First(x => (int)x["id"]! == int.Parse(cm.Groups[1].Value));
+                ((JsonArray)t["comments"]!).Add(new JsonObject
+                {
+                    ["id"] = _nextComment++, ["content"] = j["content"]!.ToString(), ["commentType"] = "text",
+                    ["author"] = new JsonObject { ["id"] = BotId, ["displayName"] = "Scan Bot" },
+                });
+            }
+            if (LoseNextCommentResponse) { LoseNextCommentResponse = false; await Json(ctx, new { }, 500); return; }
+            await Json(ctx, new { });
+            return;
+        }
         var tm = System.Text.RegularExpressions.Regex.Match(rest, $@"^/{PrId}/threads/(\d+)(?:/comments/(\d+))?$");
         if (tm.Success && m == "PATCH")
         {
@@ -220,17 +256,29 @@ public sealed record LlmReply(int Status, string Body, int DelayMs = 0)
     public static LlmReply Raw(object o, int delayMs = 0) => new(200, JsonSerializer.Serialize(o), delayMs);
     public static LlmReply Delayed(LlmReply r, int ms) => r with { DelayMs = ms };
 
-    public static LlmReply Submit(string summary, object[] findings, object[]? previous = null) =>
-        ToolCalls(("submit_review", new { summary, findings, previous = previous ?? [] }));
+    public static LlmReply Submit(string summary, object[] findings) =>
+        ToolCalls(("submit_review", new { summary, findings }));
 
-    public static object Finding(string severity, string file, int line, string title, string category = "bug", string explanation = "Explained.", string? suggestion = "Fix it.") =>
-        new { severity, category, file, line, title, explanation, suggestion };
+    public static LlmReply Checks(params (long Id, string Verdict, string Reason)[] answers) =>
+        ToolCalls(("submit_checks", new { results = answers.Select(a => new { id = a.Id, verdict = a.Verdict, reason = a.Reason }).ToArray() }));
+
+    public static object Finding(string severity, string file, int line, string title, string category = "bug", string explanation = "Explained.", string? suggestion = "Fix it.", long? knownId = null) =>
+        new { severity, category, file, line, title, explanation, suggestion, known_id = knownId };
 }
 
 /// <summary>OpenAI-compatible chat/completions server. The script decides each reply from the request.</summary>
 public sealed class FakeLlm : LoopbackServer
 {
     public Func<JsonNode, int, LlmReply> Script = (_, _) => LlmReply.Submit("ok", []);
+
+    /// <summary>Answers requests of the separate check of earlier findings; by default it answers nothing, so findings stay open.</summary>
+    public Func<JsonNode, int, LlmReply> CheckScript = (_, _) => LlmReply.Checks();
+    private int _inFlight, _maxInFlight;
+    public int MaxConcurrent => _maxInFlight;
+
+    public static bool IsCheck(JsonNode req) => req["tools"]?.AsArray().Any(t => t?["function"]?["name"]?.ToString() == "submit_checks") == true;
+    public int CheckCalls => Bodies.Count(b => b.Contains("submit_checks", StringComparison.Ordinal));
+    public int ReviewCalls => Bodies.Count(b => !b.Contains("submit_checks", StringComparison.Ordinal));
     private int _calls;
     public int Calls => _calls;
     public int RetryAfterSeconds { get; set; }
@@ -245,13 +293,21 @@ public sealed class FakeLlm : LoopbackServer
     {
         int n = Interlocked.Increment(ref _calls) - 1;
         lock (Bodies) Bodies.Add(body);
-        var reply = Script(JsonNode.Parse(body)!, n);
-        if (reply.DelayMs > 0) { try { await Task.Delay(reply.DelayMs, ctx.RequestAborted); } catch (OperationCanceledException) { return; } }
+        var req = JsonNode.Parse(body)!;
+        var reply = IsCheck(req) ? CheckScript(req, n) : Script(req, n);
+        var now = Interlocked.Increment(ref _inFlight);
+        int seen;
+        while ((seen = Volatile.Read(ref _maxInFlight)) < now && Interlocked.CompareExchange(ref _maxInFlight, now, seen) != seen) { }
+        try
+        {
+            if (reply.DelayMs > 0) { try { await Task.Delay(reply.DelayMs, ctx.RequestAborted); } catch (OperationCanceledException) { return; } }
+        }
+        finally { Interlocked.Decrement(ref _inFlight); }
         if (reply.Status == 429 && RetryAfterSeconds > 0) ctx.Response.Headers.RetryAfter = RetryAfterSeconds.ToString();
         await Json(ctx, reply.Body, reply.Status);
     }
 
-    /// <summary>Ids of earlier findings listed in the prompt of the request.</summary>
+    /// <summary>Ids of the earlier findings a check request asks about.</summary>
     public static long[] EarlierIds(JsonNode req) =>
         System.Text.RegularExpressions.Regex.Matches(req["messages"]!.ToJsonString(), @"- id (\d+):").Select(m => long.Parse(m.Groups[1].Value)).Distinct().ToArray();
 }

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Options;
 using PrScan.Ai;
 using PrScan.Git;
@@ -7,15 +8,17 @@ namespace PrScan.Scanning;
 
 public sealed record ReviewInput(
     string Title, string? Description, IReadOnlyList<DiffFile> Diff, IReadOnlyList<EarlierFinding> Earlier,
-    ILlmProvider Provider, ICodeReader Reader, IReadOnlyList<Skipped>? PreSkipped = null);
+    ILlmProvider Provider, ICodeReader Reader, ScanBudget Budget, IReadOnlyList<Skipped>? PreSkipped = null);
 
-/// <summary>Turns a parsed diff into findings: skip rules, size checks, batching, and one tool-using session per batch.</summary>
 public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> log)
 {
-    private const int MaxReminders = 2, MaxInvalid = 2;
-    private const double BatchContextShare = 0.4, SoftContextShare = 0.8;
-    private const int EarlierReserveTokens = 5000, MaxParallelTools = 4;
+    private const double BatchContextShare = 0.4;
+    private const int EarlierReserveTokens = 5000;
 
+    /// <summary>
+    /// Reviews the diff in parts that run in parallel. The provider's own request limit (shared by all scans) decides how many
+    /// requests are really in flight. Results are merged in file order, so timing never changes the outcome.
+    /// </summary>
     public async Task<ReviewResult> ReviewAsync(ReviewInput input, CancellationToken ct)
     {
         var scan = options.Value.Scan;
@@ -24,142 +27,71 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
 
         var total = kept.Sum(Batcher.Estimate);
         if (total > scan.MaxDiffTokens) throw new ScanFailedException("PR too large");
-        if (kept.Count == 0)
-            return new ReviewResult("No reviewable changes: every changed file was skipped.", [], [], Map(skipped), 0, 0, 0);
+        if (kept.Count == 0) return new ReviewResult("", [], skipped);
 
         var limits = input.Provider.Limits;
         var fixedCost = Batcher.Estimate(Prompts.System()) + 1500
             + Batcher.Estimate(input.Title) + Math.Min(Batcher.Estimate(input.Description ?? ""), Prompts.MaxDescriptionChars / 3);
         var budget = (int)(limits.ContextTokens * BatchContextShare) - fixedCost - EarlierReserveTokens;
         if (budget < 1000) throw new ScanFailedException("the model's context is too small for this tool");
-        var batches = Batcher.Pack(kept, budget);
+        var parts = Batcher.Pack(kept, budget);
 
-        // Earlier findings whose file is in no batch go to the first batch, so the model can still judge them.
-        var batchPaths = batches.SelectMany(b => b.Files).Select(f => f.Path).ToHashSet();
-        var orphans = input.Earlier.Where(e => !batchPaths.Contains(e.File)).ToList();
+        using var cancelSiblings = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var tasks = parts.Select((p, i) => RunPartAsync(input, p, i + 1, parts.Count, limits, cancelSiblings)).ToArray();
+        try { await Task.WhenAll(tasks); }
+        catch (Exception) { /* inspected below, in part order */ }
 
-        long inTok = 0, outTok = 0;
-        var toolCalls = 0;
-        List<RawFinding> findings = [];
-        List<PreviousClaim> claims = [];
-        List<string> summaries = [];
+        // The first real failure in part order wins; siblings that were cancelled because of it are not the cause.
+        var failure = tasks.Where(t => t.IsFaulted).Select(t => t.Exception!.InnerException!).FirstOrDefault(e => e is not OperationCanceledException);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+        ct.ThrowIfCancellationRequested();
 
-        for (var i = 0; i < batches.Count; i++)
-        {
-            var sub = await RunBatchAsync(input, batches[i], i + 1, batches.Count, i == 0 ? orphans : [], scan, limits,
-                () => (inTok, toolCalls), (inT, outT, tc) => { inTok += inT; outTok += outT; toolCalls += tc; }, ct);
-            findings.AddRange(sub.Findings);
-            claims.AddRange(sub.Claims);
-            summaries.Add(sub.Summary);
-        }
-
-        var summary = string.Join("\n\n", summaries.Where(s => s.Length > 0));
+        var results = tasks.Select(t => t.Result).ToList();
+        var summary = string.Join("\n\n", results.Select(r => r.Summary).Where(s => s.Length > 0));
         if (summary.Length > SubmissionValidator.MaxSummary) summary = summary[..SubmissionValidator.MaxSummary];
-        return new ReviewResult(summary, findings, claims, Map(skipped), inTok, outTok, toolCalls);
+        return new ReviewResult(summary, MergeNearIdentical(results.SelectMany(r => r.Findings)), skipped);
     }
 
-    private static async Task<LlmToolResult> RunLimitedAsync(LlmToolCall call, SemaphoreSlim gate, ICodeReader reader, CancellationToken ct)
+    private async Task<Submission> RunPartAsync(ReviewInput input, Batch part, int index, int count, LlmLimits limits, CancellationTokenSource cancelSiblings)
     {
-        await gate.WaitAsync(ct);
         try
         {
-            var o = await ReviewTools.RunResearchAsync(call, reader, ct);
-            return new LlmToolResult(call.Id, o.Text, o.IsError);
+            var ct = cancelSiblings.Token;
+            var id = Prompts.NewDelimiterId();
+            var paths = part.Files.Select(f => f.Path).ToHashSet();
+            var earlier = input.Earlier.Where(e => paths.Contains(e.File)).ToList();
+            var user = Prompts.User(id, input.Title, input.Description, index, count, part.Files.Select(DiffParser.Render), earlier);
+            // Exactly the findings the prompt lists (it shows at most 50 of each kind) may be named in known_id.
+            var known = earlier.Where(e => !e.Waived).Take(Prompts.MaxListed).Concat(earlier.Where(e => e.Waived).Take(Prompts.MaxListed))
+                .ToDictionary(e => e.Id, e => e.File);
+            var session = input.Provider.Start(Prompts.System(), ReviewTools.Definitions);
+            var result = await ToolLoop.RunAsync(new LoopSpec<Submission>(session, user, ReviewTools.SubmitName, json => SubmissionValidator.Validate(json, known),
+                input.Reader, input.Budget, limits), ct);
+            log.LogDebug("review part {Index}/{Count} done", index, count);
+            return result;
         }
-        finally { gate.Release(); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // One failed part fails the scan: stop the others instead of paying for results nobody will use.
+            await cancelSiblings.CancelAsync();
+            throw;
+        }
     }
 
-    private static List<Skipped> Map(List<Skipped> s) => s;
-
-    private async Task<Submission> RunBatchAsync(
-        ReviewInput input, Batch batch, int index, int count, List<EarlierFinding> orphans, ScanOptions scan, LlmLimits limits,
-        Func<(long In, int Calls)> totals, Action<long, long, int> add, CancellationToken ct)
+    /// <summary>
+    /// Two findings with the same file, line, category and title are one problem: the whole finding with the worse severity is kept.
+    /// A different problem on the same line is never dropped.
+    /// </summary>
+    private static List<RawFinding> MergeNearIdentical(IEnumerable<RawFinding> all)
     {
-        var id = Prompts.NewDelimiterId();
-        var paths = batch.Files.Select(f => f.Path).ToHashSet();
-        var earlier = input.Earlier.Where(e => paths.Contains(e.File)).Concat(orphans).ToList();
-        var known = earlier.Where(e => !e.Waived).Select(e => e.Id).ToHashSet();
-
-        var session = input.Provider.Start(Prompts.System(), ReviewTools.Definitions);
-        var user = Prompts.User(id, input.Title, input.Description, index, count, batch.Files.Select(DiffParser.Render), earlier);
-
-        long lastContext = 0, runningTotal = 0;
-        long batchIn = 0, batchOut = 0;
-        var calls = 0;
-        var reminders = 0;
-        var invalid = 0;
-        // Token and call usage is added to the scan totals even when the batch fails.
-        try
+        List<RawFinding> result = [];
+        Dictionary<(string, int, string, string), int> at = [];
+        foreach (var f in all)
         {
-            var turn = await session.SendAsync(user, ct);
-            while (true)
-            {
-                batchIn += turn.InputTokens;
-                batchOut += turn.OutputTokens;
-                lastContext = turn.InputTokens;
-                runningTotal = totals().In + batchIn + batchOut;
-                if (runningTotal > scan.MaxTotalTokens) throw new ScanFailedException("token limit for this scan reached");
-
-                switch (turn.Stop)
-                {
-                    case LlmStop.Refusal: throw new ScanFailedException("the model refused to review this change");
-                    case LlmStop.MaxTokens: throw new ScanFailedException("the model's answer was cut off (output limit)");
-                    case LlmStop.Other: throw new ScanFailedException("the model stopped for an unexpected reason");
-                }
-
-                if (turn.ToolCalls.Count == 0)
-                {
-                    if (++reminders > MaxReminders) throw new ScanFailedException("the model did not submit a review");
-                    turn = await session.SendAsync("You must finish by calling submit_review. Call it now with your findings (empty arrays if none).", ct);
-                    continue;
-                }
-
-                // Slots keep the answers in call order while the read-only tools run side by side (at most 4).
-                var slots = new Task<LlmToolResult>[turn.ToolCalls.Count];
-                var ranTool = false;
-                var hitLimit = false;
-                using var gate = new SemaphoreSlim(MaxParallelTools);
-                for (var k = 0; k < turn.ToolCalls.Count; k++)
-                {
-                    var call = turn.ToolCalls[k];
-                    if (call.Name == ReviewTools.SubmitName)
-                    {
-                        if (call.Error is null)
-                        {
-                            var (ok, errors) = SubmissionValidator.Validate(call.Input, known);
-                            if (ok is not null) return ok;
-                            if (++invalid > MaxInvalid) throw new ScanFailedException("the model submitted an invalid review");
-                            slots[k] = Task.FromResult(new LlmToolResult(call.Id, "The review was rejected. Fix these problems and call submit_review again:\n- " + string.Join("\n- ", errors.Take(20)), true));
-                        }
-                        else
-                        {
-                            if (++invalid > MaxInvalid) throw new ScanFailedException("the model submitted an invalid review");
-                            slots[k] = Task.FromResult(new LlmToolResult(call.Id, call.Error, true));
-                        }
-                        continue;
-                    }
-
-                    var overLimit = totals().Calls + calls >= scan.MaxToolCalls
-                        || lastContext >= limits.ContextTokens * SoftContextShare;
-                    if (!ReviewTools.IsResearch(call.Name)) slots[k] = Task.FromResult(new LlmToolResult(call.Id, $"unknown tool {call.Name}", true));
-                    else if (overLimit) { hitLimit = true; slots[k] = Task.FromResult(new LlmToolResult(call.Id, "limit reached, submit now", true)); }
-                    else
-                    {
-                        calls++;
-                        ranTool = true;
-                        slots[k] = RunLimitedAsync(call, gate, input.Reader, ct);
-                    }
-                }
-                // A model that keeps calling tools after the limit is treated like one that never submits.
-                if (hitLimit && !ranTool && ++reminders > MaxReminders) throw new ScanFailedException("the model did not submit a review");
-                var results = new List<LlmToolResult>(await Task.WhenAll(slots));
-                turn = await session.SendAsync(results, ct);
-            }
+            var key = (f.File, f.Line, f.Category, Anchoring.NormalizeLine(f.Title).ToLowerInvariant());
+            if (!at.TryGetValue(key, out var i)) { at[key] = result.Count; result.Add(f); continue; }
+            if (Severities.Rank(f.Severity) > Severities.Rank(result[i].Severity)) result[i] = f;
         }
-        finally
-        {
-            add(batchIn, batchOut, calls);
-            log.LogDebug("batch {Index}/{Count} used {In} input and {Out} output tokens and {Calls} tool calls", index, count, batchIn, batchOut, calls);
-        }
+        return result;
     }
 }

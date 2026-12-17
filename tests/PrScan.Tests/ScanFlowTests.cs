@@ -87,6 +87,8 @@ public class ScanFlowTests : IAsyncLifetime
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
         await H.ScanAsync();
+        // The reviewer is shown the known finding with its id and says "same problem" through known_id.
+        H.Llm.Script = (req, _) => LlmReply.Submit("s", [LlmReply.Finding("high", "src/app.cs", SqlLine, "SQL injection", "security", knownId: FakeLlm.EarlierIds(req).FirstOrDefault())]);
         var second = await H.ScanAsync(rescan: true);
         Assert.Equal("failed", second.Status);
         Assert.Single(await H.Findings());
@@ -96,30 +98,109 @@ public class ScanFlowTests : IAsyncLifetime
         Assert.DoesNotContain(H.Ado.Snapshot(), r => r.Method == "PATCH" && r.Path.Contains("/comments/") && r.Body.Contains("SQL injection"));
     }
 
+    private async Task<FindingRow> FirstFindingAsync() => (await H.Findings()).First();
+
     [Fact]
-    public async Task A_fixed_finding_is_resolved_when_the_file_changed_and_the_model_says_fixed()
+    public async Task A_fixed_finding_is_resolved_when_the_file_changed_and_the_check_says_fixed_and_the_thread_gets_a_reply()
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
         await H.ScanAsync();
+        var tid = (int)H.Ado.FindingThreads()[0]["id"]!;
         H.PushFeature("fix", ("src/app.cs", FeatureFile.Fixed));
-        H.Llm.Script = (req, _) => LlmReply.Submit("fixed now", [], FakeLlm.EarlierIds(req).Select(i => (object)new { id = i, state = "fixed" }).ToArray());
+        H.Llm.Script = (_, _) => LlmReply.Submit("fixed now", []);
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "fixed", "The query is parameterized now.")).ToArray());
         var scan = await H.ScanAsync();
         Assert.Equal("succeeded", scan.Status);
-        Assert.Equal("fixed", Assert.Single(await H.Findings()).State);
+        var row = await FirstFindingAsync();
+        Assert.Equal(("fixed", H.Ado.SourceCommit), (row.State, row.FixedCommit));
         Assert.Equal("fixed", Assert.Single(H.Ado.FindingThreads())["status"]!.ToString());
         Assert.Equal("succeeded", H.Ado.Statuses.Last().State);
+        var reply = Assert.Single(H.Ado.Replies(tid));
+        Assert.Contains($"Fixed in commit {H.Ado.SourceCommit[..8]}", reply);
+        Assert.Contains("parameterized", reply);
     }
 
     [Fact]
-    public async Task A_fixed_claim_is_rejected_when_the_file_did_not_change()
+    public async Task A_fix_made_in_another_file_is_accepted()
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
         await H.ScanAsync();
-        H.Llm.Script = (req, _) => LlmReply.Submit("claims fixed", [], FakeLlm.EarlierIds(req).Select(i => (object)new { id = i, state = "fixed" }).ToArray());
+        H.PushFeature("guard elsewhere", ("src/util.cs", "class Util { static string Guard(string s) => s; }\n"));
+        H.Llm.Script = (_, _) => LlmReply.Submit("nothing new", []);
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "fixed", "The caller validates the input now.")).ToArray());
+        var scan = await H.ScanAsync();
+        Assert.Equal("succeeded", scan.Status);
+        Assert.Equal("fixed", (await FirstFindingAsync()).State);
+        Assert.Contains("src/util.cs", H.Llm.Decoded(H.Llm.Bodies.Count - 1)); // the checker was told which files changed since
+    }
+
+    [Fact]
+    public async Task A_line_that_was_edited_but_still_has_the_problem_stays_open()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        H.PushFeature("reformat", ("src/app.cs", FeatureFile.Reworked));
+        H.Llm.Script = (_, _) => LlmReply.Submit("nothing new", []);
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "present", "The query is still built by concatenation.")).ToArray());
+        var scan = await H.ScanAsync();
+        Assert.Equal("failed", scan.Status);
+        var row = await FirstFindingAsync();
+        Assert.Equal("open", row.State);
+        Assert.Equal(H.Ado.SourceCommit, row.LastSeenCommit); // "present" moves last_seen
+        Assert.Contains("no longer exists as written", H.Llm.Decoded(H.Llm.Bodies.Count - 1)); // the vanished line was only a hint
+    }
+
+    [Theory]
+    [InlineData("unsure")]
+    [InlineData("missing")]
+    [InlineData("failed")]
+    public async Task Unsure_a_missing_answer_and_a_failed_check_keep_the_finding_open(string how)
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        var before = await FirstFindingAsync();
+        H.PushFeature("fix", ("src/app.cs", FeatureFile.Fixed));
+        H.Llm.Script = (_, _) => LlmReply.Submit("nothing new", []);
+        H.Llm.CheckScript = (req, _) => how switch
+        {
+            "unsure" => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "unsure", "Cannot tell.")).ToArray()),
+            "missing" => LlmReply.Checks(),
+            _ => LlmReply.Refusal(),
+        };
+        var scan = await H.ScanAsync();
+        Assert.Equal("failed", scan.Status); // the scan itself did not fail because of the check
+        var row = await FirstFindingAsync();
+        Assert.Equal(("open", before.LastSeenCommit), (row.State, row.LastSeenCommit));
+        Assert.Equal("failed", H.Ado.Statuses.Last().State);
+    }
+
+    [Fact]
+    public async Task Nothing_is_asked_when_nothing_changed_since_the_finding_was_last_seen()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        var calls = H.Llm.Calls;
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "fixed", "claims fixed")).ToArray());
         var scan = await H.ScanAsync(rescan: true);
         Assert.Equal("failed", scan.Status);
-        Assert.Equal("open", Assert.Single(await H.Findings()).State);
-        Assert.Equal("active", Assert.Single(H.Ado.FindingThreads())["status"]!.ToString());
+        Assert.Equal("open", (await FirstFindingAsync()).State);
+        Assert.Equal(0, H.Llm.CheckCalls);
+        Assert.True(H.Llm.Calls > calls); // the re-scan did review again
+    }
+
+    [Fact]
+    public async Task A_push_that_changes_nothing_in_the_pr_makes_no_model_call_at_all()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        var calls = H.Llm.Calls;
+        H.PushFeature("empty commit"); // a new commit with the same tree
+        var scan = await H.ScanAsync();
+        Assert.Equal("failed", scan.Status);
+        Assert.Equal(calls, H.Llm.Calls);
+        Assert.Equal("incremental", scan.ReviewKind);
+        Assert.Equal("open", (await FirstFindingAsync()).State);
+        Assert.Equal("failed", H.Ado.Statuses.Last().State);
     }
 
     [Fact]
@@ -152,15 +233,36 @@ public class ScanFlowTests : IAsyncLifetime
         Assert.True(row.Waived);
         Assert.Equal("Alice", row.WaivedBy);
 
-        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding(title: "Waivable issue")]);
+        // A repeat through known_id stays waived; a repeat without it would be a new, unwaived finding (covered elsewhere).
+        H.Llm.Script = (req, _) => LlmReply.Submit("s", [LlmReply.Finding("high", "src/app.cs", SqlLine, "Waivable issue", "security", knownId: FakeLlm.EarlierIds(req).FirstOrDefault())]);
         var scan = await H.ScanAsync(rescan: true);
         Assert.Equal("succeeded", scan.Status);
         Assert.Contains("Do not report again", H.Llm.Decoded(H.Llm.Bodies.Count - 1));
         Assert.True((await H.Findings())[0].Waived);
     }
 
+    private void CheckPresent() =>
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "present", "The query is still built by concatenation.")).ToArray());
+
     [Fact]
-    public async Task A_thread_closed_by_a_person_is_left_alone_by_polls_and_reactivated_once_by_a_new_scan_only()
+    public async Task A_resolved_thread_is_verified_by_the_next_scan_and_stays_resolved_when_the_fix_is_confirmed()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        var tid = (int)H.Ado.FindingThreads()[0]["id"]!;
+        H.Ado.PersonSetsStatus(tid, "closed");
+        H.PushFeature("fix", ("src/app.cs", FeatureFile.Fixed));
+        H.Llm.Script = (_, _) => LlmReply.Submit("ok", []);
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "fixed", "Parameterized now.")).ToArray());
+        var scan = await H.ScanAsync();
+        Assert.Equal("succeeded", scan.Status);
+        Assert.Equal("fixed", (await FirstFindingAsync()).State);
+        Assert.Equal("closed", H.Ado.Thread(tid)!["status"]!.ToString()); // left as the developer set it
+        Assert.Equal(1, H.Ado.Replies(tid).Count(r => r.Contains("Fixed in commit", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_thread_closed_by_a_person_is_left_alone_until_a_scan_verifies_the_problem_then_reopened_once_with_one_reply()
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
         await H.ScanAsync();
@@ -172,20 +274,51 @@ public class ScanFlowTests : IAsyncLifetime
         await H.Get<PrPoller>().PollOnceAsync(default);
         Assert.Equal("closed", H.Ado.Thread(tid)!["status"]!.ToString());
         Assert.Equal("failed", H.Ado.Statuses.Last().State); // closed does not waive
-
-        // Restart republish does not reactivate either.
         await H.Get<ScanProcessor>().PublishExistingAsync((await H.Get<ScanStore>().LatestForPrAsync(H.Ado.RepoId, 7))!, default);
         Assert.Equal("closed", H.Ado.Thread(tid)!["status"]!.ToString());
+        Assert.Empty(H.Ado.Replies(tid));
 
-        // A completed new scan that still has the finding open reactivates it, once.
+        // A new push; the check says the problem is still there: reopened, with the reason.
         H.PushFeature("push 1", ("src/util.cs", "class Util { int A() => 1; }\n"));
+        H.Llm.Script = (_, _) => LlmReply.Submit("ok", []);
+        CheckPresent();
         await H.ScanAsync();
         Assert.Equal("active", H.Ado.Thread(tid)!["status"]!.ToString());
+        var reply = Assert.Single(H.Ado.Replies(tid));
+        Assert.Contains("still present", reply);
+        Assert.Contains("concatenation", reply);
+
+        // The developer closes it again; later scans never reopen it, and no second reply appears.
         H.Ado.PersonSetsStatus(tid, "closed");
         H.PushFeature("push 2", ("src/util.cs", "class Util { int B() => 2; }\n"));
         await H.ScanAsync();
+        await H.Get<ScanProcessor>().PublishExistingAsync((await H.Get<ScanStore>().LatestForPrAsync(H.Ado.RepoId, 7))!, default);
         Assert.Equal("closed", H.Ado.Thread(tid)!["status"]!.ToString());
+        Assert.Single(H.Ado.Replies(tid));
         Assert.Equal("failed", H.Ado.Statuses.Last().State);
+    }
+
+    [Fact]
+    public async Task A_lost_reply_response_or_a_republish_never_posts_a_reply_twice()
+    {
+        H.Llm.Script = (_, _) => LlmReply.Submit("s", [SqlFinding()]);
+        await H.ScanAsync();
+        var tid = (int)H.Ado.FindingThreads()[0]["id"]!;
+        H.Ado.PersonSetsStatus(tid, "closed");
+        H.PushFeature("push", ("src/util.cs", "class Util { int A() => 1; }\n"));
+        H.Llm.Script = (_, _) => LlmReply.Submit("ok", []);
+        CheckPresent();
+        H.Ado.LoseNextCommentResponse = true; // the reply is stored, but the answer is lost
+        var scan = await H.ScanAsync();
+        Assert.Equal("failed", scan.Status);
+        Assert.Single(H.Ado.Replies(tid));
+
+        // Crash recovery posts the stored result again: still one reply, thread still active.
+        var latest = (await H.Get<ScanStore>().LatestForPrAsync(H.Ado.RepoId, 7))!;
+        await H.Get<ScanProcessor>().PublishExistingAsync(latest, default);
+        await H.Get<ScanProcessor>().PublishExistingAsync(latest, default);
+        Assert.Single(H.Ado.Replies(tid));
+        Assert.Equal("active", H.Ado.Thread(tid)!["status"]!.ToString());
     }
 
     [Fact]
@@ -334,20 +467,18 @@ public class ScanFlowTests : IAsyncLifetime
         H.Llm.Script = (_, _) => LlmReply.Submit("s", [LlmReply.Finding("critical", "README.md", 1, "Problem in an untouched file")]);
         Assert.Equal("failed", (await H.ScanAsync()).Status);
 
-        // Silent model, same commit: still open. The finding is offered to the model in the first batch.
+        // Silent model, same commit: nothing changed, so it is not even asked about; the finding stays open.
         H.Llm.Script = (_, _) => LlmReply.Submit("nothing", []);
         Assert.Equal("failed", (await H.ScanAsync(rescan: true)).Status);
         Assert.Equal("open", Assert.Single(await H.Findings()).State);
-        Assert.Contains("README.md:1", H.Llm.Decoded(H.Llm.Bodies.Count - 1));
+        Assert.Equal(0, H.Llm.CheckCalls);
 
-        // Claim "fixed" on the same commit: rejected (nothing moved since it was last seen).
-        H.Llm.Script = (req, _) => LlmReply.Submit("claims", [], FakeLlm.EarlierIds(req).Select(i => (object)new { id = i, state = "fixed" }).ToArray());
-        Assert.Equal("failed", (await H.ScanAsync(rescan: true)).Status);
-
-        // Claim "fixed" after a new push: accepted.
+        // After a new push the checker is asked, and its "fixed" is accepted.
         H.PushFeature("moves on", ("src/util.cs", "class Util {}\n"));
+        H.Llm.CheckScript = (req, _) => LlmReply.Checks(FakeLlm.EarlierIds(req).Select(i => (i, "fixed", "The README no longer says that.")).ToArray());
         var scan = await H.ScanAsync();
         Assert.Equal("succeeded", scan.Status);
+        Assert.Contains("README.md:1", H.Llm.Decoded(H.Llm.Bodies.Count - 1));
         Assert.Equal("fixed", Assert.Single(await H.Findings()).State);
     }
 
@@ -462,7 +593,7 @@ public class ScanFlowTests : IAsyncLifetime
     {
         H.Llm.Script = (_, _) => LlmReply.Submit("<b>sum</b> @bob ![i](http://evil/x.png)", [
             new { severity = "high", category = "security", file = "src/app.cs", line = SqlLine, title = "<img src=x onerror=alert(1)> @alice",
-                  explanation = "![pixel](http://evil/p.gif) [click me](http://evil/a) <script>x</script> @carol", suggestion = "@dave <iframe></iframe>" }]);
+                  explanation = "![pixel](http://evil/p.gif) [click me](http://evil/a) <script>x</script> @carol", suggestion = "@dave <iframe></iframe>", known_id = (long?)null }]);
         await H.ScanAsync();
         var posted = System.Text.RegularExpressions.Regex.Replace(
             string.Join("\n", H.Ado.Threads.Select(t => t["comments"]![0]!["content"]!.ToString())), @"\[report\]\([^)]*\)|\[Open the full report\]\([^)]*\)", "");
@@ -767,5 +898,8 @@ public class ScanFlowTests : IAsyncLifetime
 
 internal static class FeatureFile
 {
+    public const string AppV1Top = "using System;\nusing System.Linq;\n\nclass App\n{\n    static void Main()\n    {\n        Console.WriteLine(\"hi\");\n    }\n}\n";
+    public static string AppV2WithComment(string comment) => GitFixture.AppV2.Replace("Run(q);", "Run(q); // " + comment);
+    public const string Reworked = "using System;\n\nclass App\n{\n    static void Main()\n    {\n        Console.WriteLine(\"hi\");\n        var query = \"SELECT * FROM t WHERE id=\" + Console.ReadLine();\n        Run(query);\n    }\n}\n";
     public const string Fixed = "using System;\n\nclass App\n{\n    static void Main()\n    {\n        Console.WriteLine(\"hi\");\n        Run(\"SELECT 1\");\n    }\n}\n";
 }

@@ -17,15 +17,23 @@ public sealed record ScanRow(
     long Id, string RepoId, int PrId, string SourceCommit, string TargetRef, string Title, string Status, int Attempt, string Trigger,
     string? Provider, string? Model, DateTime QueuedAt, DateTime? StartedAt, DateTime? FinishedAt, string? Summary,
     string? Error, string? GateResult, long InputTokens, long OutputTokens, int ToolCalls, bool Published,
-    long? IterationId, string? RequestedBy);
+    long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote);
 
 public sealed record FindingRow(
     long Id, string RepoId, int PrId, string Fingerprint, string Severity, string Category, string File, int Line,
     string LineText, string Title, string Body, string? Suggestion, bool Anchored, string State, long FirstScanId,
     long LastScanId, long? ThreadId, long? CommentId, string? ThreadStatus, bool Waived, string? WaivedBy,
-    bool Reactivated, string? RenderedHash, string LastSeenCommit);
+    bool Reactivated, string? RenderedHash, string LastSeenCommit, string? FixedCommit = null, string? ReopenCommit = null, string? Reason = null, string? ReopenKind = null, string? LastReplyKey = null);
 
 public sealed record SkippedFile(string Path, string Reason);
+
+/// <summary>One file of a scan's PR diff. Outcome is reviewed, carried (not reviewed again) or skipped.</summary>
+public sealed record ScanFile(string Path, string BaseBlob, string SourceBlob, string Outcome);
+
+public static class FileOutcome
+{
+    public const string Reviewed = "reviewed", Carried = "carried", Skipped = "skipped";
+}
 
 public sealed record AuditRow(long Id, DateTime At, string Actor, string Action, string Detail);
 

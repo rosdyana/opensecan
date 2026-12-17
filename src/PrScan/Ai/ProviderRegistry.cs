@@ -37,12 +37,13 @@ public sealed class ProviderRegistry(IOptions<PrScanOptions> options) : IProvide
         {
             if (_cache.TryGetValue(name, out var p)) return p;
             if (!options.Value.Providers.TryGetValue(name, out var o)) throw new LlmException($"provider '{name}' is not configured");
-            p = o.Type switch
+            ILlmProvider inner = o.Type switch
             {
                 "Foundry" => new FoundryProvider(name, o),
                 "OpenAI" => new OpenAiProvider(name, o),
                 _ => throw new LlmException($"provider '{name}' has an unknown type"),
             };
+            p = new ThrottledProvider(inner, o.EffectiveMaxParallelRequests);
             _cache[name] = p;
             return p;
         }

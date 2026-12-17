@@ -2,90 +2,118 @@ using PrScan.Data;
 
 namespace PrScan.Scanning;
 
-/// <summary>What the diff of the current scan looks like, as far as matching earlier findings needs to know.</summary>
-/// <param name="Kept">Parsed diff of the reviewed files.</param>
-/// <param name="ChangedPaths">Every changed path that still exists (reviewed or skipped).</param>
-/// <param name="SkippedPaths">Changed paths that were not reviewed.</param>
-public sealed record DiffView(IReadOnlyList<DiffFile> Kept, IReadOnlySet<string> ChangedPaths, IReadOnlySet<string> SkippedPaths);
+/// <summary>What the PR's file list looks like now, as far as matching earlier findings needs to know.</summary>
+/// <param name="ChangedPaths">Every path the PR changes, reviewed or not. A path that is not in it has left the PR.</param>
+/// <param name="SkippedPaths">Changed paths that are never reviewed (lock files, generated code, ...).</param>
+public sealed record DiffView(IReadOnlySet<string> ChangedPaths, IReadOnlySet<string> SkippedPaths);
 
 /// <summary>Matches the findings of a new scan with those of earlier scans of the same PR.</summary>
 public static class Reconciler
 {
     /// <summary>
-    /// <c>currentCommit</c> is stored as last_seen_commit when a finding is seen again. <c>fileChangedSinceLastSeen</c> is true
-    /// when the file differs between that stored commit and the current one; null (unknown, e.g. after a force push) never
-    /// counts as changed.
+    /// <c>currentCommit</c> is stored as last_seen_commit when a finding is seen again. <c>verdicts</c> are the answers of the separate
+    /// check; only checked findings have one, the rest stay as they are. <c>changedSince</c> are the earlier findings whose PR changed
+    /// since they were last seen: only for those can "fixed" be accepted.
     /// </summary>
-    public static async Task<List<FindingRow>> ReconcileAsync(
+    public static List<FindingRow> Reconcile(
         long scanId, string repoId, int prId, string currentCommit,
-        IReadOnlyList<FindingRow> earlier, IReadOnlyList<AnchoredFinding> found, IReadOnlyList<PreviousClaim> claims,
-        DiffView diff, Func<FindingRow, Task<bool?>> fileChangedSinceLastSeen)
+        IReadOnlyList<FindingRow> earlier, IReadOnlyList<AnchoredFinding> found,
+        IReadOnlyDictionary<long, CheckVerdict> verdicts, IReadOnlySet<long> changedSince, DiffView diff)
     {
         List<FindingRow> output = [];
         HashSet<long> used = [];
+        // Fingerprints are unique among all rows of the PR, fixed ones included: the publisher adopts threads by fingerprint.
+        var taken = earlier.Select(e => e.Fingerprint).ToHashSet();
+        var openById = earlier.Where(e => e.State == FindingState.Open).ToDictionary(e => e.Id);
 
         foreach (var n in found)
         {
-            var match = Find(earlier, used, n, FindingState.Open) ?? Find(earlier, used, n, FindingState.Fixed);
-            if (match is null)
+            // An open row is matched only through known_id: a finding on the same line is usually a different problem, and a
+            // waiver must never be inherited by one. First finding per id updates the row, later ones are new rows.
+            if (n.Raw.KnownId is { } kid && !used.Contains(kid) && openById.TryGetValue(kid, out var known) && known.File == n.Raw.File)
             {
-                output.Add(New(scanId, repoId, prId, currentCommit, n));
+                used.Add(kid);
+                output.Add(Update(known, n, scanId, currentCommit));
                 continue;
             }
-            used.Add(match.Id);
-            var r = n.Raw;
-            output.Add(match with
-            {
-                Severity = r.Severity, Category = r.Category, File = r.File, Line = r.Line, LineText = n.LineText,
-                Title = r.Title, Body = r.Explanation, Suggestion = r.Suggestion, Anchored = n.Anchored,
-                Fingerprint = n.Fingerprint, State = FindingState.Open, LastScanId = scanId, LastSeenCommit = currentCommit,
-                // A finding that comes back after we resolved it gets one reactivation again.
-                Reactivated = match.State == FindingState.Fixed ? false : match.Reactivated,
-            });
-        }
 
-        var kept = diff.Kept.Where(f => !f.Binary && !f.Deleted).GroupBy(f => f.Path, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First());
-        // "present" beats every automatic "fixed"; when batches disagree about one id, "present" wins.
-        var presentIds = claims.Where(c => c.State == "present").Select(c => c.Id).ToHashSet();
-        var fixedIds = claims.Where(c => c.State == "fixed").Select(c => c.Id).Where(id => !presentIds.Contains(id)).ToHashSet();
+            // A fixed row comes back only by exact fingerprint and only if nobody waived it.
+            var fixedRow = earlier.FirstOrDefault(e => e.State == FindingState.Fixed && !e.Waived && !used.Contains(e.Id) && e.Fingerprint == n.Fingerprint);
+            if (fixedRow is not null)
+            {
+                used.Add(fixedRow.Id);
+                output.Add(Reopen(Apply(fixedRow, n, scanId, currentCommit) with { FixedCommit = null },
+                    "The review found the problem again: " + OneLine(n.Raw.Explanation, 300), currentCommit, returned: true));
+                continue;
+            }
+
+            var fingerprint = n.Fingerprint;
+            for (var k = 2; !taken.Add(fingerprint); k++) fingerprint = Anchoring.Fingerprint(n.Raw.File, n.Raw.Category, n.Basis + "\0#" + k);
+            output.Add(New(scanId, repoId, prId, currentCommit, n, fingerprint));
+        }
 
         foreach (var e in earlier.Where(e => e.State == FindingState.Open && !used.Contains(e.Id)))
         {
-            if (presentIds.Contains(e.Id))
-            {
-                output.Add(e with { LastScanId = scanId, LastSeenCommit = currentCommit });
-                continue;
-            }
+            var verdict = verdicts.GetValueOrDefault(e.Id);
+            var changed = changedSince.Contains(e.Id);
+            var row = e with { LastScanId = scanId };
 
-            var fixedNow = false;
-            if (diff.ChangedPaths.Contains(e.File))
+            if (!diff.ChangedPaths.Contains(e.File))
             {
-                // Skipped files cannot be judged: the finding stays open.
-                if (!diff.SkippedPaths.Contains(e.File) && kept.TryGetValue(e.File, out var file))
-                {
-                    if (e.Anchored && e.LineText.Length > 0 && !HasLine(file, e.LineText)) fixedNow = true;
-                    // The model alone is not enough: the file must really have changed since the finding was last seen.
-                    else if (fixedIds.Contains(e.Id) && await fileChangedSinceLastSeen(e) == true) fixedNow = true;
-                }
+                // Anchored findings lived in the diff: with the file gone from the PR, so is the problem. An unanchored one was
+                // never in the diff and needs the check to say fixed.
+                if (e.Anchored) { output.Add(Fix(row, "the file is no longer part of this pull request", currentCommit)); continue; }
             }
-            else if (e.Anchored) fixedNow = true; // its file left the diff
-            else if (fixedIds.Contains(e.Id) && e.LastSeenCommit != currentCommit) fixedNow = true; // unanchored: the model says fixed and the PR moved on
+            else if (diff.SkippedPaths.Contains(e.File)) { output.Add(row); continue; } // not reviewable, so not judged
 
-            // Not mentioned and not fixed: stays open and still counts in the gate. last_seen_commit is left as it was.
-            output.Add(e with { State = fixedNow ? FindingState.Fixed : FindingState.Open, LastScanId = scanId });
+            output.Add(verdict switch
+            {
+                { Verdict: Verdicts.Fixed } when changed => Fix(row, verdict.Reason, currentCommit),
+                { Verdict: Verdicts.Present } => Reopen(row with { LastSeenCommit = currentCommit }, verdict.Reason, currentCommit, returned: false),
+                _ => row, // unsure, no answer, a failed check, or "fixed" without any change in the PR: stays open as it was
+            });
         }
         return output;
     }
 
-    private static FindingRow? Find(IReadOnlyList<FindingRow> earlier, HashSet<long> used, AnchoredFinding n, string state) =>
-        earlier.FirstOrDefault(e => e.State == state && !used.Contains(e.Id) && e.Fingerprint == n.Fingerprint)
-        ?? earlier.FirstOrDefault(e => e.State == state && !used.Contains(e.Id) && n.LineText.Length > 0
-            && e.File == n.Raw.File && e.LineText == n.LineText);
+    private static FindingRow Fix(FindingRow row, string reason, string commit) =>
+        row with { State = FindingState.Fixed, FixedCommit = commit, Reason = reason, ReopenCommit = null };
 
-    private static bool HasLine(DiffFile file, string normalizedLine) =>
-        file.Hunks.Any(h => h.Lines.Any(l => l.NewLine is not null && Anchoring.NormalizeLine(l.Text) == normalizedLine));
+    /// <summary>
+    /// A resolved thread whose problem is verified present is reopened. When a person resolved it, that happens once; when the finding
+    /// had been fixed (by us) and came back, it is a separate case that does not use up the person's one reopen.
+    /// </summary>
+    private static FindingRow Reopen(FindingRow row, string reason, string commit, bool returned)
+    {
+        if (row.Waived || row.ThreadStatus is not ("closed" or "fixed")) return row;
+        if (returned) return row with { ReopenCommit = commit, ReopenKind = "returned", Reason = reason };
+        return row.Reactivated ? row : row with { Reactivated = true, ReopenCommit = commit, ReopenKind = "resolved", Reason = reason };
+    }
 
-    private static FindingRow New(long scanId, string repoId, int prId, string commit, AnchoredFinding n) => new(
-        0, repoId, prId, n.Fingerprint, n.Raw.Severity, n.Raw.Category, n.Raw.File, n.Raw.Line, n.LineText, n.Raw.Title,
+    private static FindingRow Apply(FindingRow row, AnchoredFinding n, long scanId, string commit)
+    {
+        var r = n.Raw;
+        return row with
+        {
+            Severity = r.Severity, Category = r.Category, File = r.File, Line = r.Line, LineText = n.LineText,
+            Title = r.Title, Body = r.Explanation, Suggestion = r.Suggestion, Anchored = n.Anchored,
+            State = FindingState.Open, LastScanId = scanId, LastSeenCommit = commit,
+        };
+    }
+
+    private static FindingRow Update(FindingRow known, AnchoredFinding n, long scanId, string commit)
+    {
+        var reason = "The review found the problem again: " + OneLine(n.Raw.Explanation, 300);
+        // The fingerprint stays: it ties the row to its thread. A waived row keeps its own text, severity and category, so a waiver
+        // cannot be reused for other words; only where the problem is now moves.
+        if (known.Waived)
+            return known with { Line = n.Raw.Line, LineText = n.LineText, Anchored = n.Anchored, LastScanId = scanId, LastSeenCommit = commit };
+        return Reopen(Apply(known, n, scanId, commit), reason, commit, returned: false);
+    }
+
+    private static string OneLine(string s, int max) { s = s.ReplaceLineEndings(" "); return s.Length <= max ? s : s[..max] + "..."; }
+
+    private static FindingRow New(long scanId, string repoId, int prId, string commit, AnchoredFinding n, string fingerprint) => new(
+        0, repoId, prId, fingerprint, n.Raw.Severity, n.Raw.Category, n.Raw.File, n.Raw.Line, n.LineText, n.Raw.Title,
         n.Raw.Explanation, n.Raw.Suggestion, n.Anchored, FindingState.Open, scanId, scanId, null, null, null, false, null, false, null, commit);
 }

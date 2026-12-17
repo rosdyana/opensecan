@@ -13,7 +13,7 @@ public sealed record FetchedPr(string SourceSha, string TargetSha, string MergeB
 public sealed record GitDiff(string Text, bool Truncated);
 
 /// <summary>One changed path of a PR, from the cheap file listing that runs before any content is diffed.</summary>
-public sealed record ChangedFile(string Path, char Status, bool Binary, int Added, int Removed);
+public sealed record ChangedFile(string Path, char Status, bool Binary, int Added, int Removed, string BaseBlob, string SourceBlob);
 
 /// <summary>One bare repository per Azure DevOps repo. There is never a working tree.</summary>
 public sealed class GitService(IGitRunner runner, IGitRemoteResolver resolver, IOptions<PrScanOptions> options, ILogger<GitService> log)
@@ -84,12 +84,12 @@ public sealed class GitService(IGitRunner runner, IGitRemoteResolver resolver, I
         if (!PathRules.IsSha(baseSha) || !PathRules.IsSha(sourceSha)) throw new GitException("invalid commit id");
         var repo = RepoPath(repoId);
         string[] common = ["--git-dir", repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-z"];
-        var names = await RunAsync([.. common, "--name-status", baseSha, sourceSha, "--"], null, QuickTimeout * 2, maxBytes, null, ct);
+        var names = await RunAsync([.. common, "--raw", "--no-abbrev", baseSha, sourceSha, "--"], null, QuickTimeout * 2, maxBytes, null, ct);
         var nums = await RunAsync([.. common, "--numstat", baseSha, sourceSha, "--"], null, QuickTimeout * 2, maxBytes, null, ct);
         if (names.Truncated || nums.Truncated) throw new GitException("PR too large");
         Ok(names, "diff"); Ok(nums, "diff");
 
-        // name-status -z: STATUS \0 path \0 ...    numstat -z: added \t removed \t path \0 ...
+        // raw -z: :mode mode baseBlob sourceBlob STATUS \0 path \0 ...    numstat -z: added \t removed \t path \0 ...
         var counts = new Dictionary<string, (int Added, int Removed, bool Binary)>(StringComparer.Ordinal);
         foreach (var rec in nums.StdoutText.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -103,8 +103,10 @@ public sealed class GitService(IGitRunner runner, IGitRemoteResolver resolver, I
         var t = names.StdoutText.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         for (var i = 0; i + 1 < t.Length; i += 2)
         {
+            var meta = t[i].TrimStart(':').Split(' ');
+            if (meta.Length < 5) throw new GitException("git diff gave unexpected output");
             counts.TryGetValue(t[i + 1], out var c);
-            list.Add(new ChangedFile(t[i + 1], t[i][0], c.Binary, c.Added, c.Removed));
+            list.Add(new ChangedFile(t[i + 1], meta[4][0], c.Binary, c.Added, c.Removed, meta[2], meta[3]));
         }
         return list;
     }
@@ -164,17 +166,44 @@ public sealed class GitService(IGitRunner runner, IGitRemoteResolver resolver, I
         finally { gate.Release(); }
     }
 
-    /// <summary>True/false, or null when the older commit is not in the repository (e.g. after a force push).</summary>
-    public async Task<bool?> FileChangedBetweenAsync(string repoId, string oldSha, string newSha, string path, CancellationToken ct)
+    public async Task<bool> CommitExistsAsync(string repoId, string sha, CancellationToken ct)
     {
-        if (!PathRules.IsSha(oldSha) || !PathRules.IsSha(newSha) || PathRules.Validate(path) is not null) return null;
-        var repo = RepoPath(repoId);
-        var has = await RunAsync(["--git-dir", repo, "cat-file", "-e", oldSha + "^{commit}"], null, QuickTimeout, 4096, null, ct);
-        if (has.ExitCode != 0) return null;
-        var r = await RunAsync(["--git-dir", repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv", "--no-renames", oldSha, newSha, "--", ":(literal)" + path],
-            null, QuickTimeout, 64 * 1024, null, ct);
-        if (r.ExitCode != 0) return null;
-        return r.StdoutText.Trim().Length > 0;
+        if (!PathRules.IsSha(sha)) return false;
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "cat-file", "-e", sha + "^{commit}"], null, QuickTimeout, 4096, null, ct);
+        return r.ExitCode == 0;
+    }
+
+    /// <summary>
+    /// Paths that differ between two commits, or null when the older commit is not in the repository (e.g. after a force push).
+    /// </summary>
+    public async Task<HashSet<string>?> ChangedPathsBetweenAsync(string repoId, string oldSha, string newSha, CancellationToken ct)
+    {
+        if (!PathRules.IsSha(oldSha) || !PathRules.IsSha(newSha) || !await CommitExistsAsync(repoId, oldSha, ct)) return null;
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", oldSha, newSha, "--"],
+            null, QuickTimeout * 2, 8 * 1024 * 1024, null, ct);
+        if (r.ExitCode != 0 || r.Truncated) return null;
+        return r.StdoutText.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>Diff of one file between two commits, cut at <paramref name="maxChars"/>; null when it cannot be produced.</summary>
+    public async Task<string?> FileDiffBetweenAsync(string repoId, string oldSha, string newSha, string path, int maxChars, CancellationToken ct)
+    {
+        if (!PathRules.IsSha(oldSha) || !PathRules.IsSha(newSha) || PathRules.Validate(path) is not null || !await CommitExistsAsync(repoId, oldSha, ct)) return null;
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U2",
+            oldSha, newSha, "--", ":(literal)" + path], null, QuickTimeout, maxChars * 4L, null, ct);
+        if (r.ExitCode != 0 && !r.Truncated) return null;
+        var text = r.StdoutText;
+        return text.Length > maxChars ? text[..maxChars] + "\n[diff cut]" : text;
+    }
+
+    /// <summary>Text of a file at a commit (cut at 1 MB), or null when it does not exist, is binary or cannot be read.</summary>
+    public async Task<string?> ReadTextAsync(string repoId, string sha, string path, CancellationToken ct)
+    {
+        if (!PathRules.IsSha(sha) || PathRules.Validate(path) is not null) return null;
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "cat-file", "blob", $"{sha}:{path}"], null, QuickTimeout, 1024 * 1024, null, ct);
+        if (r.ExitCode != 0 && !r.Truncated) return null;
+        if (Array.IndexOf(r.Stdout, (byte)0, 0, Math.Min(r.Stdout.Length, 8000)) >= 0) return null;
+        return r.StdoutText;
     }
 
     internal Task<GitResult> RunAsync(IReadOnlyList<string> args, GitRemote? remote, TimeSpan timeout, long cap, string? cwd, CancellationToken ct)

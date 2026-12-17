@@ -32,7 +32,11 @@ CREATE TABLE scans (
   tool_calls INTEGER NOT NULL DEFAULT 0,
   published INTEGER NOT NULL DEFAULT 0,
   iteration_id INTEGER NULL,
-  requested_by TEXT NULL
+  requested_by TEXT NULL,
+  merge_base TEXT NULL,
+  config_hash TEXT NULL,
+  review_kind TEXT NULL,
+  review_note TEXT NULL
 );
 CREATE INDEX ix_scans_pr ON scans (repo_id, pr_id, id);
 CREATE INDEX ix_scans_status ON scans (status, id);
@@ -66,7 +70,12 @@ CREATE TABLE findings (
   waived_by TEXT NULL,
   reactivated INTEGER NOT NULL DEFAULT 0,
   rendered_hash TEXT NULL,
-  last_seen_commit TEXT NOT NULL DEFAULT ''
+  last_seen_commit TEXT NOT NULL DEFAULT '',
+  fixed_commit TEXT NULL,
+  reopen_commit TEXT NULL,
+  reason TEXT NULL,
+  reopen_kind TEXT NULL,
+  last_reply_key TEXT NULL
 );
 CREATE INDEX ix_findings_pr ON findings (repo_id, pr_id);
 CREATE INDEX ix_findings_fp ON findings (repo_id, pr_id, fingerprint);
@@ -76,6 +85,16 @@ CREATE TABLE scan_findings (
   finding_id INTEGER NOT NULL,
   state TEXT NOT NULL,
   PRIMARY KEY (scan_id, finding_id)
+);
+
+-- Every file of the PR diff in a scan, with the blob ids that tell the next scan whether its own diff changed.
+CREATE TABLE scan_files (
+  scan_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  base_blob TEXT NOT NULL,
+  source_blob TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  PRIMARY KEY (scan_id, path)
 );
 
 CREATE TABLE skipped_files (

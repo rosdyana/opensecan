@@ -34,6 +34,8 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<IProviderRegistry, ProviderRegistry>();
 
         s.AddSingleton<Reviewer>();
+        s.AddSingleton<EarlierChecker>();
+        s.AddSingleton<IncrementalPlanner>();
         s.AddSingleton<BotIdentity>();
         s.AddSingleton<ThreadSync>();
         s.AddSingleton<ScanPublisher>();

@@ -136,14 +136,14 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
 - [ ] F76 At most 10 quality comments per PR, most important first; the rest appear only in the report
 
 **Smart scan**
-- [ ] F80 Large PRs are split into parts and reviewed in parallel, with a configurable limit per provider
+- [x] F80 Large PRs are split into parts and reviewed in parallel, with a configurable limit per provider
 - [ ] F81 Lock files of any size: read as data in a stream, old and new package lists compared, changed packages
   checked in parallel against the local vulnerability database. No AI
-- [ ] F82 After a new push, only files changed since the last scan are reviewed again; results for unchanged files
+- [x] F82 After a new push, only files changed since the last scan are reviewed again; results for unchanged files
   are kept. A manual re-scan, or a changed target, provider, model or rule set, reviews everything
-- [ ] F83 Separate check of every open earlier finding: the AI gets the finding with the old and new code, and must
+- [x] F83 Separate check of every open earlier finding: the AI gets the finding with the old and new code, and must
   answer fixed, present or unsure with a reason. Unsure stays open
-- [ ] F84 "Resolved" by a developer is a claim that the next scan verifies: confirmed, it stays resolved; still
+- [x] F84 "Resolved" by a developer is a claim that the next scan verifies: confirmed, it stays resolved; still
   present, the bot reopens it once and replies with the reason
 
 **AI extras**

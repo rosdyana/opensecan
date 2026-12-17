@@ -16,19 +16,18 @@ public sealed class BotIdentity(IAdoClient ado)
 }
 
 /// <summary>Reads what people did to our threads and brings the stored findings in line.</summary>
-public sealed class ThreadSync(IAdoClient ado, FindingStore findings)
+public sealed class ThreadSync(FindingStore findings)
 {
     public const string FingerprintProp = "PrScan.Fingerprint", KindProp = "PrScan.Kind";
 
     public static bool IsWaiverStatus(string? s) => s is "wontFix" or "byDesign";
 
     /// <summary>
-    /// Returns the rows after the sync; changed rows are saved. A thread closed by a person is reactivated only when
-    /// <paramref name="reactivate"/> is set, which the caller does while publishing a completed new scan that still has the
-    /// finding open. Polls, gate refreshes and republishing leave such threads alone.
+    /// Returns the rows after the sync; changed rows are saved. This only reads what people did. Reopening a thread that a
+    /// person resolved is the publisher's job, after a scan has verified that the problem is still there.
     /// </summary>
     public async Task<List<FindingRow>> SyncAsync(string repoId, int prId, IReadOnlyList<FindingRow> rows,
-        IReadOnlyList<AdoThread> ourThreads, bool reactivate, CancellationToken ct)
+        IReadOnlyList<AdoThread> ourThreads, CancellationToken ct)
     {
         var byId = ourThreads.ToDictionary(t => (long)t.Id);
         List<FindingRow> result = [];
@@ -46,16 +45,7 @@ public sealed class ThreadSync(IAdoClient ado, FindingStore findings)
                 var status = t.Status ?? "active";
                 if (IsWaiverStatus(status))
                     r = r with { Waived = true, WaivedBy = r.Waived ? r.WaivedBy : WaivedBy(t), ThreadStatus = status };
-                else if (status is "closed" or "fixed")
-                {
-                    r = r with { Waived = false, WaivedBy = null, ThreadStatus = status };
-                    // A person closed it but it is still there: reactivate once, then leave the thread alone.
-                    if (reactivate && r.State == FindingState.Open && !r.Reactivated)
-                    {
-                        await ado.SetThreadStatusAsync(repoId, prId, t.Id, "active", ct);
-                        r = r with { Reactivated = true, ThreadStatus = "active" };
-                    }
-                }
+                else if (status is "closed" or "fixed") r = r with { Waived = false, WaivedBy = null, ThreadStatus = status };
                 else r = r with { Waived = false, WaivedBy = null, ThreadStatus = status };
             }
             if (r != row) await findings.UpdateThreadStateAsync(r, ct);
