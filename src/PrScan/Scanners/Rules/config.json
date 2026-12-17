@@ -1,0 +1,374 @@
+[
+  {
+    "id": "docker-latest-tag",
+    "title": "Docker base image uses the latest tag",
+    "severity": "medium",
+    "category": "maintainability",
+    "scanner": "config",
+    "languages": [
+      "dockerfile"
+    ],
+    "globs": [],
+    "pattern": "(?i)^\\s*FROM\\s+(?:--platform=\\S+\\s+)?\\S+:latest(?:\\s|$)",
+    "message": "The latest tag changes without notice, so builds are not repeatable and may pick up an unreviewed image.",
+    "fix": "Pin a specific version tag, or better a digest.",
+    "matches": [
+      "FROM node:latest",
+      "FROM --platform=linux/amd64 ubuntu:latest AS base"
+    ],
+    "nonMatches": [
+      "FROM node:20.11-alpine",
+      "FROM mcr.microsoft.com/dotnet/aspnet:10.0"
+    ]
+  },
+  {
+    "id": "docker-root-user",
+    "title": "Docker image runs as root",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "dockerfile"
+    ],
+    "globs": [],
+    "pattern": "(?i)^\\s*USER\\s+(?:root|0)(?::\\S+)?\\s*$",
+    "message": "The container runs as root. A bug in the application then gives an attacker full rights inside the container.",
+    "fix": "Create a user without rights and switch to it with USER.",
+    "matches": [
+      "USER root",
+      "USER 0:0"
+    ],
+    "nonMatches": [
+      "USER appuser",
+      "USER 1000"
+    ]
+  },
+  {
+    "id": "docker-add-url",
+    "title": "Docker ADD downloads from a URL",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "dockerfile"
+    ],
+    "globs": [],
+    "pattern": "(?i)^\\s*ADD\\s+(?:--\\S+\\s+)*https?://",
+    "message": "ADD fetches the file at build time without a checksum, so a changed file goes straight into the image.",
+    "fix": "Download with curl or wget, verify a checksum, and then use the file.",
+    "matches": [
+      "ADD https://example.org/tool.tar.gz /opt/",
+      "ADD --chown=app https://example.org/a.zip /tmp/"
+    ],
+    "nonMatches": [
+      "ADD app.tar.gz /opt/",
+      "COPY ./src /app/src"
+    ]
+  },
+  {
+    "id": "docker-curl-pipe-shell",
+    "title": "Script downloaded and run in one step",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "dockerfile"
+    ],
+    "globs": [],
+    "pattern": "(?i)\\b(?:curl|wget)\\b[^|\\n]*\\|\\s*(?:sudo\\s+)?(?:ba|z|da|k)?sh\\b",
+    "message": "A script that is piped into a shell runs without anyone looking at it. If the server or the connection is compromised, so is the build.",
+    "fix": "Download the script, verify a checksum or signature, then run it.",
+    "matches": [
+      "RUN curl -fsSL https://example.org/install.sh | sh",
+      "RUN wget -qO- https://example.org/i | sudo bash"
+    ],
+    "nonMatches": [
+      "RUN curl -fsSL https://example.org/file -o /tmp/file",
+      "RUN echo hello | sha256sum"
+    ]
+  },
+  {
+    "id": "k8s-privileged",
+    "title": "Kubernetes container is privileged",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "yaml"
+    ],
+    "globs": [],
+    "pattern": "^\\s*(?:-\\s+)?privileged:\\s*true\\b",
+    "message": "A privileged container has almost the same rights as the host.",
+    "fix": "Remove privileged: true and grant only the capabilities that are really needed.",
+    "matches": [
+      "        privileged: true",
+      "- privileged: true"
+    ],
+    "nonMatches": [
+      "        privileged: false",
+      "        readOnlyRootFilesystem: true"
+    ]
+  },
+  {
+    "id": "k8s-host-network",
+    "title": "Kubernetes pod uses the host network",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "yaml"
+    ],
+    "globs": [],
+    "pattern": "^\\s*hostNetwork:\\s*true\\b",
+    "message": "The pod shares the network of the node and can reach services that are meant to be private.",
+    "fix": "Remove hostNetwork: true unless the workload really is a node-level agent.",
+    "matches": [
+      "      hostNetwork: true"
+    ],
+    "nonMatches": [
+      "      hostNetwork: false",
+      "      dnsPolicy: ClusterFirst"
+    ]
+  },
+  {
+    "id": "k8s-host-path",
+    "title": "Kubernetes volume mounts a path of the node",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "yaml"
+    ],
+    "globs": [],
+    "pattern": "^\\s*(?:-\\s+)?hostPath:\\s*(?:\\{.*)?$",
+    "message": "A hostPath volume gives the pod access to files of the node.",
+    "fix": "Use a persistent volume claim, emptyDir or a ConfigMap, unless this is a node-level agent.",
+    "matches": [
+      "        hostPath:",
+      "      - hostPath:"
+    ],
+    "nonMatches": [
+      "        emptyDir: {}",
+      "        persistentVolumeClaim:"
+    ]
+  },
+  {
+    "id": "k8s-run-as-root",
+    "title": "Kubernetes container runs as user 0",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "yaml"
+    ],
+    "globs": [],
+    "pattern": "^\\s*runAsUser:\\s*0\\s*$",
+    "message": "The container runs as root.",
+    "fix": "Use a non-zero user id and set runAsNonRoot: true.",
+    "matches": [
+      "        runAsUser: 0"
+    ],
+    "nonMatches": [
+      "        runAsUser: 1000",
+      "        runAsNonRoot: true"
+    ]
+  },
+  {
+    "id": "k8s-privilege-escalation",
+    "title": "Kubernetes container may gain more rights",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [
+      "yaml"
+    ],
+    "globs": [],
+    "pattern": "^\\s*allowPrivilegeEscalation:\\s*true\\b",
+    "message": "A process in the container can gain more rights than its parent.",
+    "fix": "Set allowPrivilegeEscalation: false.",
+    "matches": [
+      "        allowPrivilegeEscalation: true"
+    ],
+    "nonMatches": [
+      "        allowPrivilegeEscalation: false"
+    ]
+  },
+  {
+    "id": "config-debug-enabled",
+    "title": "Debug mode is switched on",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "appsettings*.json",
+      "web*.config",
+      "app.config"
+    ],
+    "pattern": "(?i)<compilation\\b[^>]*\\bdebug\\s*=\\s*[\"']true[\"']|[\"'](?:debug|debugMode)[\"']\\s*:\\s*true\\b",
+    "message": "Debug builds are slower and reveal internals. They should not reach a shared or production environment.",
+    "fix": "Set debug to false in the settings that are deployed.",
+    "matches": [
+      "<compilation debug=\"true\" targetFramework=\"4.8\" />",
+      "  \"Debug\": true,"
+    ],
+    "nonMatches": [
+      "<compilation debug=\"false\" />",
+      "  \"Debug\": false,"
+    ]
+  },
+  {
+    "id": "config-custom-errors-off",
+    "title": "Custom errors are switched off",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "appsettings*.json",
+      "web*.config",
+      "app.config"
+    ],
+    "pattern": "(?i)<customErrors\\b[^>]*\\bmode\\s*=\\s*[\"']Off[\"']",
+    "message": "Visitors see the full error page with stack traces and internals.",
+    "fix": "Use mode=\"RemoteOnly\" or \"On\".",
+    "matches": [
+      "<customErrors mode=\"Off\" />"
+    ],
+    "nonMatches": [
+      "<customErrors mode=\"RemoteOnly\" />"
+    ]
+  },
+  {
+    "id": "config-detailed-errors",
+    "title": "Detailed errors are switched on",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "appsettings*.json",
+      "web*.config",
+      "app.config"
+    ],
+    "pattern": "(?i)<httpErrors\\b[^>]*\\berrorMode\\s*=\\s*[\"']Detailed[\"']|\\bincludeExceptionDetailInFaults\\s*=\\s*[\"']true[\"']|[\"']DetailedErrors[\"']\\s*:\\s*true\\b",
+    "message": "Error answers carry details about the server and the code that an attacker can use.",
+    "fix": "Turn detailed errors off outside development.",
+    "matches": [
+      "<httpErrors errorMode=\"Detailed\" />",
+      "  \"DetailedErrors\": true,"
+    ],
+    "nonMatches": [
+      "<httpErrors errorMode=\"DetailedLocalOnly\" />",
+      "  \"DetailedErrors\": false,"
+    ]
+  },
+  {
+    "id": "config-trust-server-certificate",
+    "title": "Database connection trusts any server certificate",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "appsettings*.json",
+      "web*.config",
+      "app.config"
+    ],
+    "pattern": "(?i)\\bTrust\\s*Server\\s*Certificate\\s*=\\s*true\\b",
+    "message": "The database driver accepts any certificate, so the connection can be intercepted.",
+    "fix": "Remove the setting and install a trusted certificate on the database server.",
+    "matches": [
+      "\"Default\": \"Server=db;Database=app;Trusted_Connection=True;TrustServerCertificate=true\""
+    ],
+    "nonMatches": [
+      "\"Default\": \"Server=db;Database=app;Encrypt=True\""
+    ]
+  },
+  {
+    "id": "pipeline-persist-credentials",
+    "title": "Pipeline keeps the repository credentials",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "azure-pipelines*.yml",
+      "azure-pipelines*.yaml",
+      "**/.azure-pipelines/**/*.yml",
+      "**/.azure-pipelines/**/*.yaml",
+      "**/pipelines/**/*.yml",
+      "**/pipelines/**/*.yaml",
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "(?i)^\\s*persistCredentials:\\s*true\\b",
+    "message": "The access token stays in the checked out repository, where every later step and script can read it.",
+    "fix": "Remove persistCredentials unless a later step really needs to push.",
+    "matches": [
+      "    persistCredentials: true"
+    ],
+    "nonMatches": [
+      "    persistCredentials: false",
+      "    clean: true"
+    ]
+  },
+  {
+    "id": "pipeline-script-download-run",
+    "title": "Script downloaded and run in one step",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "azure-pipelines*.yml",
+      "azure-pipelines*.yaml",
+      "**/.azure-pipelines/**/*.yml",
+      "**/.azure-pipelines/**/*.yaml",
+      "**/pipelines/**/*.yml",
+      "**/pipelines/**/*.yaml",
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "(?i)\\b(?:curl|wget)\\b[^|\\n]*\\|\\s*(?:sudo\\s+)?(?:ba|z|da|k)?sh\\b|\\b(?:iex|Invoke-Expression)\\b[^\\n]*\\b(?:DownloadString|iwr|Invoke-WebRequest|Invoke-RestMethod|irm)\\b",
+    "message": "A script that is piped into a shell runs without anyone looking at it. If the server or the connection is compromised, so is the pipeline and its secrets.",
+    "fix": "Download the script, verify a checksum or signature, then run it.",
+    "matches": [
+      "  - script: curl -sSL https://example.org/install.sh | bash",
+      "  - powershell: iex (iwr https://example.org/i.ps1)"
+    ],
+    "nonMatches": [
+      "  - script: curl -sSL https://example.org/file -o file",
+      "  - script: npm ci"
+    ]
+  },
+  {
+    "id": "pipeline-secret-echo",
+    "title": "Pipeline prints a secret",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "config",
+    "languages": [],
+    "globs": [
+      "azure-pipelines*.yml",
+      "azure-pipelines*.yaml",
+      "**/.azure-pipelines/**/*.yml",
+      "**/.azure-pipelines/**/*.yaml",
+      "**/pipelines/**/*.yml",
+      "**/pipelines/**/*.yaml",
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "(?i)\\b(?:echo|Write-Host|Write-Output|printenv)\\b[^\\n|]*(?:\\$\\(|\\$\\{\\{\\s*|\\$\\{|\\$|%)[A-Za-z0-9_.:]*(?:secret|password|passwd|token|apikey|api_key|accesskey|credential)",
+    "message": "Secrets that are printed end up in the build log, where many people can read them.",
+    "fix": "Do not print secrets. Pass them to the tool that needs them through an environment variable.",
+    "matches": [
+      "  - script: echo \"Token is $(ApiToken)\"",
+      "        run: echo ${{ secrets.DEPLOY_TOKEN }}"
+    ],
+    "nonMatches": [
+      "  - script: echo \"Building $(Build.BuildId)\"",
+      "  - script: npm test"
+    ]
+  }
+]

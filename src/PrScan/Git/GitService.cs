@@ -12,6 +12,8 @@ public sealed record FetchedPr(string SourceSha, string TargetSha, string MergeB
 
 public sealed record GitDiff(string Text, bool Truncated);
 
+public sealed record BlobRead(byte[] Bytes, bool Truncated, bool Ok);
+
 /// <summary>One changed path of a PR, from the cheap file listing that runs before any content is diffed.</summary>
 public sealed record ChangedFile(string Path, char Status, bool Binary, int Added, int Removed, string BaseBlob, string SourceBlob);
 
@@ -204,6 +206,40 @@ public sealed class GitService(IGitRunner runner, IGitRemoteResolver resolver, I
         if (r.ExitCode != 0 && !r.Truncated) return null;
         if (Array.IndexOf(r.Stdout, (byte)0, 0, Math.Min(r.Stdout.Length, 8000)) >= 0) return null;
         return r.StdoutText;
+    }
+
+    /// <summary>The blob of a file at a commit, at most <paramref name="maxBytes"/>. Ok is false when it cannot be read; Truncated when it is larger.</summary>
+    public async Task<BlobRead> ReadBlobAsync(string repoId, string sha, string path, long maxBytes, CancellationToken ct)
+    {
+        if (!PathRules.IsSha(sha) || PathRules.Validate(path) is not null) return new BlobRead([], false, false);
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "cat-file", "blob", $"{sha}:{path}"], null, QuickTimeout * 2, maxBytes, null, ct);
+        if (r.Truncated) return new BlobRead([], true, true);
+        return new BlobRead(r.Stdout, false, r.ExitCode == 0);
+    }
+
+    /// <summary>
+    /// The new-side line ranges a PR adds to one file (from hunk headers of a zero-context diff), or null when the diff cannot be produced
+    /// or is too large. Only headers are used; no diff text is kept.
+    /// </summary>
+    public async Task<List<(int Start, int Count)>?> AddedRangesAsync(string repoId, string baseSha, string sourceSha, string path, long maxBytes, CancellationToken ct)
+    {
+        if (!PathRules.IsSha(baseSha) || !PathRules.IsSha(sourceSha) || PathRules.Validate(path) is not null) return null;
+        var r = await RunAsync(["--git-dir", RepoPath(repoId), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0",
+            baseSha, sourceSha, "--", ":(literal)" + path], null, QuickTimeout * 4, maxBytes, null, ct);
+        if (r.Truncated || r.ExitCode != 0) return null;
+        List<(int, int)> ranges = [];
+        foreach (var line in r.StdoutText.Split('\n'))
+        {
+            if (!line.StartsWith("@@", StringComparison.Ordinal)) continue;
+            var plus = line.IndexOf(" +", StringComparison.Ordinal);
+            if (plus < 0) continue;
+            var end = line.IndexOf(' ', plus + 2);
+            var spec = (end < 0 ? line[(plus + 2)..] : line[(plus + 2)..end]).Split(',');
+            if (!int.TryParse(spec[0], out var start)) continue;
+            var count = spec.Length > 1 && int.TryParse(spec[1], out var c) ? c : 1;
+            if (count > 0) ranges.Add((start, count));
+        }
+        return ranges;
     }
 
     internal Task<GitResult> RunAsync(IReadOnlyList<string> args, GitRemote? remote, TimeSpan timeout, long cap, string? cwd, CancellationToken ct)

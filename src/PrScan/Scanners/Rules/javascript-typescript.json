@@ -1,0 +1,350 @@
+[
+  {
+    "id": "js-sql-concat",
+    "title": "SQL built from strings",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "[\"'`][^\"'`]*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"'`]*(?:[\"']\\s*\\+|\\$\\{)|(?i:\\b\\w*(?:query|execute|raw|sql|command)\\w*\\b[^\\n]*[\"'`][^\"'`]*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"'`]*(?:[\"']\\s*\\+|\\$\\{))",
+    "exclude": "(?i)(?:\\bsql|\\$queryRaw|\\$executeRaw)\\s*(?:<[^`]{0,200}>\\s*)?`",
+    "message": "A SQL statement is put together from strings. If any part comes from a user, this allows SQL injection.",
+    "fix": "Use a parameterized query: pass the values as parameters and never join them into the statement.",
+    "matches": [
+      "db.query(\"SELECT * FROM users WHERE id = \" + userId);",
+      "const q = `SELECT * FROM users WHERE id = ${id}`;",
+      "await pool.query('DELETE FROM sessions WHERE token = ' + token);",
+      "const sql = \"select * from users where id = \" + id;"
+    ],
+    "nonMatches": [
+      "db.query(\"SELECT * FROM users WHERE id = ?\", [userId]);",
+      "members: sql<number>`(select count(*)::int from ${member} where ${member.teamId} = ${id})`,",
+      "const rows = await prisma.$queryRaw<User[]>`SELECT * FROM users WHERE id = ${id}`;",
+      "const label = \"Total: \" + count;",
+      "const msg = `Deleted ${count} rows`;",
+      "const hint = `Select a value from ${name}`;",
+      "toast(\"Delete from your list \" + item);",
+      "const t = `Update ${field} set by admin`;",
+      "const rows = await sql`SELECT * FROM users WHERE id = ${id}`;",
+      "const r = await prisma.$queryRaw`SELECT * FROM users WHERE id = ${id}`;",
+      "const q = Prisma.sql`DELETE FROM sessions WHERE token = ${token}`;"
+    ]
+  },
+  {
+    "id": "js-tls-verification-off",
+    "title": "TLS certificate checks are switched off",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "\\brejectUnauthorized\\s*:\\s*false\\b|NODE_TLS_REJECT_UNAUTHORIZED[\"'\\]\\s]*=\\s*[\"']?0\\b",
+    "message": "Switching off certificate verification lets anyone on the network impersonate the server.",
+    "fix": "Keep verification on. If a private certificate authority is used, add its certificate to the trusted list instead.",
+    "matches": [
+      "const agent = new https.Agent({ rejectUnauthorized: false });",
+      "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';"
+    ],
+    "nonMatches": [
+      "const agent = new https.Agent({ rejectUnauthorized: true });",
+      "process.env.NODE_ENV = 'production';"
+    ]
+  },
+  {
+    "id": "js-weak-crypto",
+    "title": "Weak hash or cipher",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "(?i)\\bcreate(?:Hash|Hmac)\\s*\\(\\s*[\"'](?:md5|md4|sha1)[\"']|\\bcreate(?:Cipheriv|Decipheriv|Cipher|Decipher)\\s*\\(\\s*[\"'](?:des[\\w-]*|rc4|[\\w-]*-ecb)[\"']",
+    "message": "MD5, SHA-1, DES, RC4 and the ECB mode are broken for security use (passwords, signatures, encryption).",
+    "fix": "Use SHA-256 or better for hashes, a password hash such as bcrypt or argon2 for passwords, and AES-GCM for encryption. Ignore this only for non-security checksums.",
+    "matches": [
+      "const h = crypto.createHash('md5').update(password).digest('hex');",
+      "const c = crypto.createCipheriv('aes-128-ecb', key, null);"
+    ],
+    "nonMatches": [
+      "const h = crypto.createHash('sha256').update(data).digest('hex');",
+      "const c = crypto.createCipheriv('aes-256-gcm', key, iv);"
+    ]
+  },
+  {
+    "id": "js-eval",
+    "title": "eval with a dynamic value",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "(?:^|[^.\\w$])eval\\s*\\(",
+    "exclude": "(?:^|[^.\\w$])eval\\s*\\(\\s*(?:\"[^\"]*\"|'[^']*')\\s*\\)",
+    "message": "eval runs text as code. If any part of it comes from outside, an attacker can run their own code.",
+    "fix": "Parse the data (for example with JSON.parse) or call a function directly instead of building code.",
+    "matches": [
+      "const r = eval(userInput);",
+      "  return eval(expr + ' + 1');"
+    ],
+    "nonMatches": [
+      "const r = vm.eval(x);",
+      "const two = eval('1 + 1');",
+      "const evaluate = (x) => x * 2;"
+    ]
+  },
+  {
+    "id": "js-new-function",
+    "title": "new Function with a dynamic value",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "\\bnew\\s+Function\\s*\\(",
+    "exclude": "\\bnew\\s+Function\\s*\\(\\s*(?:\"[^\"]*\"|'[^']*')\\s*(?:,\\s*(?:\"[^\"]*\"|'[^']*')\\s*)*\\)",
+    "message": "new Function compiles text into code, like eval. If any part comes from outside, an attacker can run their own code.",
+    "fix": "Avoid generating code. Use a lookup table of functions or a parser for the data.",
+    "matches": [
+      "const f = new Function('a', code);",
+      "const f = new Function(body);"
+    ],
+    "nonMatches": [
+      "const f = new Function('a', 'b', 'return a + b');",
+      "const g = makeFunction(code);"
+    ]
+  },
+  {
+    "id": "js-command-execution",
+    "title": "Shell command built from a value",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "\\b(?:child_?process|childProcess|cp)\\.(?:exec|execSync)\\s*\\(\\s*(?:`[^`]*\\$\\{|[\"'][^\"']*[\"']\\s*\\+|[A-Za-z_$][\\w$.]*\\s*[,)])|(?:^|[^.\\w$])(?:exec|execSync)\\s*\\(\\s*(?:`[^`]*\\$\\{|[\"'][^\"']*[\"']\\s*\\+)",
+    "message": "exec runs its argument in a shell. If a value from outside is part of the command, an attacker can run other commands.",
+    "fix": "Use execFile or spawn with an argument array and no shell, and validate the values.",
+    "matches": [
+      "exec(`convert ${file} out.png`, cb);",
+      "childProcess.exec(\"ls \" + dir, cb);",
+      "const out = child_process.execSync(cmd);"
+    ],
+    "nonMatches": [
+      "const m = re.exec(line);",
+      "exec(\"ls -la\", cb);",
+      "const found = pattern.exec(text);",
+      "const out = exec(query);",
+      "const r = await exec(sqlText);"
+    ]
+  },
+  {
+    "id": "js-innerhtml-dynamic",
+    "title": "innerHTML set from a dynamic value",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "\\.(?:innerHTML|outerHTML)\\s*\\+?=\\s*(?:[^\"'`\\s;]|`[^`]*\\$\\{)",
+    "exclude": "(?:sanitize|escape|encode)\\w*\\s*\\(|(?:innerHTML|outerHTML)\\s*[!=]=",
+    "message": "Putting a dynamic string into innerHTML allows cross-site scripting if the string contains user input.",
+    "fix": "Use textContent for text, build elements with the DOM API, or sanitize the HTML with a vetted library first.",
+    "matches": [
+      "el.innerHTML = userHtml;",
+      "el.innerHTML += `<b>${name}</b>`;"
+    ],
+    "nonMatches": [
+      "el.innerHTML = '<b>static</b>';",
+      "el.textContent = userText;",
+      "if (el.innerHTML === html) return;"
+    ]
+  },
+  {
+    "id": "js-dangerously-set-inner-html",
+    "title": "dangerouslySetInnerHTML with a dynamic value",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "dangerouslySetInnerHTML\\s*=\\s*\\{\\{\\s*__html\\s*:\\s*[^\"'`\\s]",
+    "exclude": "sanitize\\w*\\s*\\(|DOMPurify",
+    "message": "React does not escape this value. If it contains user input, this allows cross-site scripting.",
+    "fix": "Render the value as normal text, or sanitize it (for example with DOMPurify) before it is used.",
+    "matches": [
+      "<div dangerouslySetInnerHTML={{ __html: post.body }} />"
+    ],
+    "nonMatches": [
+      "<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(post.body) }} />",
+      "<div className=\"post\" />"
+    ]
+  },
+  {
+    "id": "js-document-write",
+    "title": "document.write with a dynamic value",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "\\bdocument\\.write(?:ln)?\\s*\\(\\s*[^\"'`\\s)]",
+    "message": "document.write inserts markup as it is. A dynamic value can carry a script from an attacker.",
+    "fix": "Create elements with the DOM API and set their text with textContent.",
+    "matches": [
+      "document.write(html);",
+      "document.writeln(user + '<br>');"
+    ],
+    "nonMatches": [
+      "document.write(\"<p>hi</p>\");",
+      "document.getElementById('x').textContent = name;"
+    ]
+  },
+  {
+    "id": "js-insecure-random",
+    "title": "Math.random used for a token or secret",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "(?i)\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf|apikey|api_key)\\w*\\b[^;\\n]{0,80}Math\\.random\\s*\\(|Math\\.random\\s*\\([^;\\n]{0,80}\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf)",
+    "message": "Math.random is predictable, so a token or secret made with it can be guessed.",
+    "fix": "Use crypto.randomBytes, crypto.randomUUID or crypto.getRandomValues.",
+    "matches": [
+      "const sessionId = Math.random().toString(36).slice(2);",
+      "token += Math.random().toString(16);"
+    ],
+    "nonMatches": [
+      "const delay = Math.random() * 1000;",
+      "const item = items[Math.floor(Math.random() * items.length)];"
+    ]
+  },
+  {
+    "id": "js-cors-any-origin-credentials",
+    "title": "CORS allows any origin together with credentials",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "(?i)origin\\s*:\\s*(?:[\"']\\*[\"']|true)[^\\n]*credentials\\s*:\\s*true|credentials\\s*:\\s*true[^\\n]*origin\\s*:\\s*(?:[\"']\\*[\"']|true)",
+    "message": "Any website could make requests with the visitor's cookies and read the answers.",
+    "fix": "List the exact origins that are allowed instead of * or true.",
+    "matches": [
+      "app.use(cors({ origin: '*', credentials: true }));",
+      "app.use(cors({ credentials: true, origin: true }));"
+    ],
+    "nonMatches": [
+      "app.use(cors({ origin: 'https://app.example.org', credentials: true }));",
+      "app.use(cors({ origin: '*' }));"
+    ]
+  },
+  {
+    "id": "js-debugger-statement",
+    "title": "debugger statement left in the code",
+    "severity": "medium",
+    "category": "bug",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts"
+    ],
+    "globs": [],
+    "pattern": "^\\s*debugger\\s*;?\\s*$",
+    "message": "A debugger statement stops execution in the browser developer tools and was probably left in by mistake.",
+    "fix": "Remove the statement.",
+    "matches": [
+      "    debugger;",
+      "debugger"
+    ],
+    "nonMatches": [
+      "const debuggerEnabled = true;",
+      "console.log('debugger attached');"
+    ]
+  },
+  {
+    "id": "merge-conflict-marker",
+    "title": "Merge conflict marker left in the file",
+    "severity": "high",
+    "category": "bug",
+    "scanner": "code",
+    "languages": [
+      "js",
+      "ts",
+      "cs",
+      "py",
+      "dockerfile",
+      "yaml",
+      "json",
+      "xml"
+    ],
+    "globs": [
+      "*.sql",
+      "*.sh",
+      "*.ps1",
+      "*.java",
+      "*.go",
+      "*.rb",
+      "*.php",
+      "*.html",
+      "*.css",
+      "*.scss",
+      "*.toml",
+      "*.ini",
+      "*.cshtml",
+      "*.razor",
+      "*.vue",
+      "*.svelte",
+      "*.kt",
+      "*.swift",
+      "*.rs"
+    ],
+    "pattern": "^(?:<{7} \\S.*|>{7} \\S.*)$",
+    "stripComments": false,
+    "message": "A merge conflict marker was committed. The file is broken until the conflict is resolved.",
+    "fix": "Resolve the conflict, remove the marker lines and check that the file still builds.",
+    "matches": [
+      "<<<<<<< HEAD",
+      ">>>>>>> feature/login"
+    ],
+    "nonMatches": [
+      "=======",
+      "const shifted = a << b;",
+      "<<<<<<<< not a marker"
+    ]
+  }
+]

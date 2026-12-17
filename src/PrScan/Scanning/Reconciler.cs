@@ -83,7 +83,7 @@ public static class Reconciler
     /// A resolved thread whose problem is verified present is reopened. When a person resolved it, that happens once; when the finding
     /// had been fixed (by us) and came back, it is a separate case that does not use up the person's one reopen.
     /// </summary>
-    private static FindingRow Reopen(FindingRow row, string reason, string commit, bool returned)
+    internal static FindingRow Reopen(FindingRow row, string reason, string commit, bool returned)
     {
         if (row.Waived || row.ThreadStatus is not ("closed" or "fixed")) return row;
         if (returned) return row with { ReopenCommit = commit, ReopenKind = "returned", Reason = reason };

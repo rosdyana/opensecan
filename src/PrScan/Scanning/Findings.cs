@@ -25,6 +25,9 @@ public static class Verdicts
 /// <summary>What the checker is shown for one earlier finding.</summary>
 public sealed record CheckItem(long Id, string File, int Line, string Severity, string Title, string Body, string LineText, string Hint, string OldCode, string Change);
 
+/// <summary>A finding of the built-in checks, as the AI is told about it: where and what, never an id.</summary>
+public sealed record BuiltInNote(string File, int Line, string Severity, string Title);
+
 public sealed record EarlierFinding(long Id, string File, int Line, string Severity, string Title, bool Waived);
 
 public sealed record ReviewResult(

@@ -1,0 +1,211 @@
+[
+  {
+    "id": "cs-sql-concat",
+    "title": "SQL built from strings",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "@?\\$?@?\"[^\"]*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"]*(?:\"\\s*\\+|\\{[A-Za-z_]|\\{\\d)|(?i:\\b\\w*(?:query|execute|raw|sql|command)\\w*\\b[^\\n]*@?\\$?@?\"[^\"]*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"]*(?:\"\\s*\\+|\\{[A-Za-z_]|\\{\\d))",
+    "exclude": "\\b(?:FromSql|ExecuteSql)(?:Interpolated)?(?:Async)?\\s*\\(|FormattableString",
+    "message": "A SQL statement is put together from strings. If any part comes from a user, this allows SQL injection.",
+    "fix": "Use parameters (SqlParameter, Dapper parameters, FromSql with an interpolated string) and never join values into the statement.",
+    "matches": [
+      "var sql = \"SELECT * FROM Users WHERE Id = \" + id;",
+      "var sql = $\"SELECT * FROM Users WHERE Name = '{name}'\";",
+      "var sql = string.Format(\"DELETE FROM T WHERE Id = {0}\", id);",
+      "cmd.CommandText = \"select * from users where id = \" + id;",
+      "var q = ctx.Users.FromSqlRaw($\"SELECT * FROM Users WHERE Id = {id}\");"
+    ],
+    "nonMatches": [
+      "var sql = \"SELECT * FROM Users WHERE Id = @id\";",
+      "var s = \"Total: \" + count;",
+      "ctx.Users.FromSqlInterpolated($\"SELECT * FROM Users WHERE Id = {id}\");",
+      "ctx.Users.FromSql($\"SELECT * FROM Users WHERE Id = {id}\");",
+      "ctx.Database.ExecuteSql($\"DELETE FROM T WHERE Id = {id}\");",
+      "var hint = $\"Select a value from {name}\";",
+      "var t = $\"Update your settings, set {x}\";",
+      "Toast.Show(\"Delete from your list \" + item);"
+    ]
+  },
+  {
+    "id": "cs-tls-verification-off",
+    "title": "TLS certificate checks are switched off",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "(?:ServerCertificate(?:Custom)?ValidationCallback|RemoteCertificateValidationCallback)[^;\\n]*(?:=>\\s*true\\b|DangerousAcceptAnyServerCertificateValidator)",
+    "message": "Accepting every certificate lets anyone on the network impersonate the server.",
+    "fix": "Remove the callback so the normal validation runs. For a private certificate authority, trust its certificate in the store.",
+    "matches": [
+      "handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true;",
+      "ServicePointManager.ServerCertificateValidationCallback += (s, c, ch, e) => true;",
+      "handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;"
+    ],
+    "nonMatches": [
+      "handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => c is not null && ch is not null;",
+      "var client = new HttpClient();"
+    ]
+  },
+  {
+    "id": "cs-weak-crypto",
+    "title": "Weak hash or cipher",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "\\b(?:MD5|SHA1|DES|TripleDES|RC2)\\.Create\\s*\\(|\\bnew\\s+(?:MD5|SHA1|DES|TripleDES|RC2)(?:CryptoServiceProvider|Managed|CryptoProvider)\\s*\\(|\\bCipherMode\\.ECB\\b|\\bHashAlgorithmName\\.(?:MD5|SHA1)\\b",
+    "message": "MD5, SHA-1, DES and the ECB mode are broken for security use (passwords, signatures, encryption).",
+    "fix": "Use SHA-256 or better, a password hasher such as PBKDF2 or Argon2 for passwords, and AES-GCM for encryption. Ignore this only for non-security checksums.",
+    "matches": [
+      "using var md5 = MD5.Create();",
+      "aes.Mode = CipherMode.ECB;",
+      "var h = new SHA1CryptoServiceProvider();"
+    ],
+    "nonMatches": [
+      "using var sha = SHA256.Create();",
+      "aes.Mode = CipherMode.CBC;"
+    ]
+  },
+  {
+    "id": "cs-unsafe-deserialization",
+    "title": "Unsafe deserialization",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "\\bnew\\s+(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)\\s*\\(",
+    "message": "These serializers can create any type named in the data, which lets an attacker run code.",
+    "fix": "Use System.Text.Json or a serializer with a fixed type.",
+    "matches": [
+      "var f = new BinaryFormatter();",
+      "var f = new NetDataContractSerializer();"
+    ],
+    "nonMatches": [
+      "var o = JsonSerializer.Deserialize<Order>(text);",
+      "var s = new DataContractSerializer(typeof(Order));"
+    ]
+  },
+  {
+    "id": "cs-command-execution",
+    "title": "Shell command built from a value",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "(?:\\bProcess\\.Start|\\bnew\\s+ProcessStartInfo)\\s*\\(\\s*\"(?:cmd(?:\\.exe)?|/bin/(?:ba)?sh|bash|sh|powershell(?:\\.exe)?|pwsh)\"\\s*,\\s*(?:\\$@?\"[^\"]*\\{|@?\"[^\"]*\"\\s*\\+)",
+    "message": "A shell is started with a command that is built from a value. If it comes from outside, an attacker can run other commands.",
+    "fix": "Start the program itself with ArgumentList and validate the values; do not go through cmd or sh.",
+    "matches": [
+      "Process.Start(\"cmd.exe\", \"/c \" + command);",
+      "Process.Start(\"/bin/sh\", $\"-c {command}\");"
+    ],
+    "nonMatches": [
+      "Process.Start(\"cmd.exe\", \"/c dir\");",
+      "Process.Start(\"git\", $\"status {path}\");",
+      "Process.Start(\"cmd.exe\", args);"
+    ]
+  },
+  {
+    "id": "cs-insecure-random",
+    "title": "System.Random used for a token or secret",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "(?i)\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf|apikey)\\w*\\b[^;\\n]{0,80}\\bnew\\s+Random\\s*\\(|\\bnew\\s+Random\\s*\\([^;\\n]{0,80}\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf)",
+    "message": "System.Random is predictable, so a token or secret made with it can be guessed.",
+    "fix": "Use RandomNumberGenerator (System.Security.Cryptography).",
+    "matches": [
+      "var token = new Random().Next().ToString();",
+      "var password = Generate(new Random());"
+    ],
+    "nonMatches": [
+      "var delay = new Random().Next(100);",
+      "var token = RandomNumberGenerator.GetHexString(32);"
+    ]
+  },
+  {
+    "id": "cs-cors-any-origin-credentials",
+    "title": "CORS allows any origin together with credentials",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "AllowAnyOrigin\\s*\\(\\s*\\)[^;\\n]*AllowCredentials\\s*\\(|AllowCredentials\\s*\\(\\s*\\)[^;\\n]*AllowAnyOrigin\\s*\\(|SetIsOriginAllowed\\s*\\(\\s*\\w+\\s*=>\\s*true\\s*\\)[^;\\n]*AllowCredentials\\s*\\(",
+    "message": "Any website could make requests with the visitor's cookies and read the answers.",
+    "fix": "List the exact origins with WithOrigins instead of allowing any origin.",
+    "matches": [
+      "policy.AllowAnyOrigin().AllowAnyHeader().AllowCredentials();",
+      "policy.SetIsOriginAllowed(o => true).AllowCredentials();"
+    ],
+    "nonMatches": [
+      "policy.WithOrigins(\"https://app.example.org\").AllowCredentials();",
+      "policy.AllowAnyOrigin().AllowAnyHeader();"
+    ]
+  },
+  {
+    "id": "cs-debugger-statement",
+    "title": "Debugger call left in the code",
+    "severity": "medium",
+    "category": "bug",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "^\\s*Debugger\\.(?:Break|Launch)\\s*\\(\\s*\\)\\s*;",
+    "message": "This call stops the program in a debugger and was probably left in by mistake.",
+    "fix": "Remove the call.",
+    "matches": [
+      "        Debugger.Break();",
+      "Debugger.Launch();"
+    ],
+    "nonMatches": [
+      "var attached = Debugger.IsAttached;",
+      "// Debugger.Break();"
+    ]
+  },
+  {
+    "id": "cs-type-name-handling",
+    "title": "JSON type names are read from the data",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "cs"
+    ],
+    "globs": [],
+    "pattern": "\\bTypeNameHandling\\s*=\\s*TypeNameHandling\\.(?:All|Auto|Objects|Arrays)\\b",
+    "message": "With TypeNameHandling, the data decides which types are created. With data from outside, this can let an attacker run code.",
+    "fix": "Leave TypeNameHandling at None, or use a SerializationBinder that allows only known types.",
+    "matches": [
+      "settings.TypeNameHandling = TypeNameHandling.Auto;"
+    ],
+    "nonMatches": [
+      "settings.TypeNameHandling = TypeNameHandling.None;"
+    ]
+  }
+]

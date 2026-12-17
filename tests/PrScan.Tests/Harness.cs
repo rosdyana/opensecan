@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using PrScan.Data;
 using PrScan.Git;
 using PrScan.Options;
+using PrScan.Scanners;
 using PrScan.Scanning;
 
 namespace PrScan.Tests;
@@ -94,6 +95,21 @@ public sealed class GitFixture
         return Run("rev-parse", "HEAD");
     }
 
+    /// <summary>Like <see cref="Commit"/>, for files that are not UTF-8 text (UTF-16, binary).</summary>
+    public string CommitBytes(string message, params (string Path, byte[]? Content)[] files)
+    {
+        foreach (var (path, content) in files)
+        {
+            var full = Path.Combine(Work, path);
+            if (content is null) { File.Delete(full); continue; }
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, content);
+        }
+        Run("add", "-A");
+        Run("commit", "-q", "--allow-empty", "-m", message);
+        return Run("rev-parse", "HEAD");
+    }
+
     public string Rev(string r) => Run("rev-parse", r);
 
     public const string AppV1 = "using System;\n\nclass App\n{\n    static void Main()\n    {\n        Console.WriteLine(\"hi\");\n    }\n}\n";
@@ -124,8 +140,9 @@ public sealed class Harness : IAsyncDisposable
 
     public T Get<T>() where T : notnull => Sp.GetRequiredService<T>();
 
-    public static async Task<Harness> CreateAsync(Dictionary<string, string?>? extra = null, bool standardRepo = true, TimeProvider? time = null)
+    public static async Task<Harness> CreateAsync(Dictionary<string, string?>? extra = null, bool standardRepo = true, TimeProvider? time = null, Action<IServiceCollection>? configure = null, bool builtIn = false)
     {
+        ScannerWarmup.Run(); // as the application does at startup: regex construction must not count against a scanner's timeout
         var h = new Harness { Dir = Path.Combine(Path.GetTempPath(), "prscan-test-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(h.Dir);
         h.Ado = await FakeAdo.CreateAsync();
@@ -169,6 +186,7 @@ public sealed class Harness : IAsyncDisposable
         h.Runner = new RecordingRunner(new ProcessGitRunner());
         s.AddSingleton<IGitRunner>(h.Runner);
         if (time is not null) { s.RemoveAll<TimeProvider>(); s.AddSingleton(time); }
+        configure?.Invoke(s);
         h.Sp = s.BuildServiceProvider();
 
         // A short watch interval makes the supersede check race with publishing in every flow test.
@@ -176,6 +194,9 @@ public sealed class Harness : IAsyncDisposable
         await h.Get<Db>().MigrateAsync();
         await h.Get<RepoStore>().UpsertDiscoveredAsync(h.Ado.RepoId, h.Ado.Project, "repo");
         await h.Get<RepoStore>().UpdateSettingsAsync(h.Ado.RepoId, true, null, "high", false);
+        // The older tests are about the AI review and use code that the built-in rules would also flag, so they run with the
+        // built-in scanners switched off; the built-in tests ask for them with builtIn: true.
+        if (!builtIn) await h.Get<RepoStore>().SetBuiltInAsync(h.Ado.RepoId, false, ["code", "config", "secrets", "size"]);
         return h;
     }
 
@@ -202,6 +223,15 @@ public sealed class Harness : IAsyncDisposable
     {
         Git.Run("checkout", "-q", "feature");
         var sha = Git.Commit(message, files);
+        Git.Run("checkout", "-q", "main");
+        Ado.SourceCommit = sha;
+        return sha;
+    }
+
+    public string PushFeatureBytes(string message, params (string Path, byte[]? Content)[] files)
+    {
+        Git.Run("checkout", "-q", "feature");
+        var sha = Git.CommitBytes(message, files);
         Git.Run("checkout", "-q", "main");
         Ado.SourceCommit = sha;
         return sha;

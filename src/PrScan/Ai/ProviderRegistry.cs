@@ -43,7 +43,8 @@ public sealed class ProviderRegistry(IOptions<PrScanOptions> options) : IProvide
                 "OpenAI" => new OpenAiProvider(name, o),
                 _ => throw new LlmException($"provider '{name}' has an unknown type"),
             };
-            p = new ThrottledProvider(inner, o.EffectiveMaxParallelRequests);
+            // Outermost: whatever a caller does with the provider, secrets are redacted before they leave.
+            p = new RedactingProvider(new ThrottledProvider(inner, o.EffectiveMaxParallelRequests));
             _cache[name] = p;
             return p;
         }

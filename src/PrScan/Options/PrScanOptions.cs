@@ -41,6 +41,16 @@ public sealed class ScanOptions
     public int MaxToolCalls { get; set; } = 60;
     public long MaxTotalTokens { get; set; } = 2_000_000;
     public int RetentionDays { get; set; } = 180;
+    /// <summary>Time one built-in scanner may take; a scanner that runs over makes the scan an error.</summary>
+    public int ScannerTimeoutSeconds { get; set; } = 60;
+    /// <summary>Largest file a built-in scanner reads. Larger files are listed as not scanned.</summary>
+    public long MaxScanFileBytes { get; set; } = 4 * 1024 * 1024;
+    /// <summary>A file with a longer line is only partly scanned and is listed as such.</summary>
+    public int MaxScanLineChars { get; set; } = 20_000;
+    public int SizeMaxFileLines { get; set; } = 1000;
+    public int SizeMaxFunctionLines { get; set; } = 100;
+    public int SizeMaxNesting { get; set; } = 5;
+    public int SizeDuplicateLines { get; set; } = 10;
     /// <summary>When set, replaces the defaults completely (the configuration binder would otherwise append).</summary>
     public string[]? SkipGlobs { get; set; }
     public string[] EffectiveSkipGlobs => SkipGlobs ?? DefaultSkipGlobs;

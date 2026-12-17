@@ -32,6 +32,13 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
         Need(s.MaxToolCalls >= 1, "PrScan:Scan:MaxToolCalls must be at least 1");
         Need(s.MaxTotalTokens >= 1000, "PrScan:Scan:MaxTotalTokens must be at least 1000");
         Need(s.RetentionDays >= 1, "PrScan:Scan:RetentionDays must be at least 1");
+        Need(s.ScannerTimeoutSeconds >= 1, "PrScan:Scan:ScannerTimeoutSeconds must be at least 1");
+        Need(s.MaxScanFileBytes >= 1024, "PrScan:Scan:MaxScanFileBytes must be at least 1024");
+        Need(s.MaxScanLineChars >= 200, "PrScan:Scan:MaxScanLineChars must be at least 200");
+        Need(s.SizeMaxFileLines >= 50, "PrScan:Scan:SizeMaxFileLines must be at least 50");
+        Need(s.SizeMaxFunctionLines >= 10, "PrScan:Scan:SizeMaxFunctionLines must be at least 10");
+        Need(s.SizeMaxNesting >= 2, "PrScan:Scan:SizeMaxNesting must be at least 2");
+        Need(s.SizeDuplicateLines >= 4, "PrScan:Scan:SizeDuplicateLines must be at least 4");
 
         Need(o.Providers.Count > 0, "PrScan:Providers needs at least one provider");
         Need(o.Providers.ContainsKey(o.DefaultProvider ?? ""), "PrScan:DefaultProvider must name an entry of PrScan:Providers");

@@ -6,24 +6,37 @@ public static class ScanStatus
         Error = "error", Superseded = "superseded", Outdated = "outdated";
 }
 
+public static class FindingSource
+{
+    public const string Ai = "ai";
+}
+
 public static class FindingState
 {
     public const string Open = "open", Fixed = "fixed";
 }
 
-public sealed record RepoRow(string Id, string Project, string Name, bool Enabled, string? Provider, string Gate, bool ScanDrafts);
+public sealed record RepoRow(string Id, string Project, string Name, bool Enabled, string? Provider, string Gate, bool ScanDrafts, bool BuiltInOnly = false, string DisabledScanners = "")
+{
+    /// <summary>Ids of built-in scanners that are switched off for this repository (comma separated in the database).</summary>
+    public IReadOnlySet<string> DisabledScannerSet => DisabledScanners.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+}
 
 public sealed record ScanRow(
     long Id, string RepoId, int PrId, string SourceCommit, string TargetRef, string Title, string Status, int Attempt, string Trigger,
     string? Provider, string? Model, DateTime QueuedAt, DateTime? StartedAt, DateTime? FinishedAt, string? Summary,
     string? Error, string? GateResult, long InputTokens, long OutputTokens, int ToolCalls, bool Published,
-    long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote);
+    long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote, string? Checks = null);
 
 public sealed record FindingRow(
     long Id, string RepoId, int PrId, string Fingerprint, string Severity, string Category, string File, int Line,
     string LineText, string Title, string Body, string? Suggestion, bool Anchored, string State, long FirstScanId,
     long LastScanId, long? ThreadId, long? CommentId, string? ThreadStatus, bool Waived, string? WaivedBy,
-    bool Reactivated, string? RenderedHash, string LastSeenCommit, string? FixedCommit = null, string? ReopenCommit = null, string? Reason = null, string? ReopenKind = null, string? LastReplyKey = null);
+    bool Reactivated, string? RenderedHash, string LastSeenCommit, string? FixedCommit = null, string? ReopenCommit = null, string? Reason = null, string? ReopenKind = null, string? LastReplyKey = null,
+    string Source = FindingSource.Ai, string RuleId = "", bool Existing = false)
+{
+    public bool IsBuiltIn => Source != FindingSource.Ai;
+}
 
 public sealed record SkippedFile(string Path, string Reason);
 

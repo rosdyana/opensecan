@@ -6,7 +6,9 @@ CREATE TABLE repos (
   provider TEXT NULL,
   gate TEXT NOT NULL DEFAULT 'high',
   scan_drafts INTEGER NOT NULL DEFAULT 0,
-  last_gc_at TEXT NULL
+  last_gc_at TEXT NULL,
+  builtin_only INTEGER NOT NULL DEFAULT 0,
+  disabled_scanners TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE scans (
@@ -36,7 +38,8 @@ CREATE TABLE scans (
   merge_base TEXT NULL,
   config_hash TEXT NULL,
   review_kind TEXT NULL,
-  review_note TEXT NULL
+  review_note TEXT NULL,
+  checks TEXT NULL
 );
 CREATE INDEX ix_scans_pr ON scans (repo_id, pr_id, id);
 CREATE INDEX ix_scans_status ON scans (status, id);
@@ -75,7 +78,10 @@ CREATE TABLE findings (
   reopen_commit TEXT NULL,
   reason TEXT NULL,
   reopen_kind TEXT NULL,
-  last_reply_key TEXT NULL
+  last_reply_key TEXT NULL,
+  source TEXT NOT NULL DEFAULT 'ai',
+  rule_id TEXT NOT NULL DEFAULT '',
+  existing INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX ix_findings_pr ON findings (repo_id, pr_id);
 CREATE INDEX ix_findings_fp ON findings (repo_id, pr_id, fingerprint);

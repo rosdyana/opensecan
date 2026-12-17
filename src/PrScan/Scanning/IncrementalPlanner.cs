@@ -10,7 +10,7 @@ namespace PrScan.Scanning;
 /// <summary>How a scan will review the PR: everything, or only files whose own PR diff changed since the last finished scan.</summary>
 public sealed record ReviewPlan(string Kind, string Reason, IReadOnlyList<ChangedFile> ToReview, IReadOnlyList<ChangedFile> Carried)
 {
-    public const string Full = "full", Incremental = "incremental";
+    public const string Full = "full", Incremental = "incremental", BuiltInOnly = "built-in only";
 }
 
 public static class ScanFingerprint
@@ -36,6 +36,8 @@ public sealed class IncrementalPlanner(ScanStore scans, GitService git)
         var prev = await scans.PreviousFinishedAsync(scan.RepoId, scan.PrId, scan.Id, ct);
         if (prev is null) return Full("first review of this pull request");
         if (prev.Status == ScanStatus.Error) return Full("the earlier scan ended in an error");
+        // A scan without the AI reviewed nothing: its file records must never be carried over.
+        if (prev.ReviewKind == ReviewPlan.BuiltInOnly) return Full("the AI review was switched on since the last scan");
         if (prev.TargetRef != scan.TargetRef) return Full("the target branch changed");
         if (prev.Provider != provider.Name || prev.Model != provider.Model) return Full("the provider or model changed");
         if (prev.ConfigHash != configHash) return Full("the prompts or rules changed");

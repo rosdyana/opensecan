@@ -4,13 +4,14 @@ using PrScan.Ai;
 using PrScan.Data;
 using PrScan.Git;
 using PrScan.Options;
+using PrScan.Scanners;
 
 namespace PrScan.Scanning;
 
 /// <summary>Runs one scan from start to finish. Every failure path ends in status error; only the publisher posts succeeded.</summary>
 public sealed class ScanProcessor(
     ScanStore scans, RepoStore repos, FindingStore findings, IAdoClient ado, GitService git, IProviderRegistry providers,
-    Reviewer reviewer, EarlierChecker checker, IncrementalPlanner planner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
+    Reviewer reviewer, EarlierChecker checker, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
     TimeProvider time, ILogger<ScanProcessor> log)
 {
     /// <summary>How often a running scan checks whether a newer push superseded it.</summary>
@@ -91,14 +92,23 @@ public sealed class ScanProcessor(
         if (pr.IsDraft == true && !repo.ScanDrafts) throw new Skip("draft pull request");
         if (!scan.Matches(pr)) throw new OutdatedCommitException();
 
-        var provider = providers.Resolve(repo.Provider);
-        await scans.SetProviderAsync(scan.Id, provider.Name, provider.Model, ct);
+        // Built-in only: no provider is resolved, so a repo without a working provider still gets its built-in checks.
+        var aiOn = !repo.BuiltInOnly;
+        var what = scannerRunner.WhatRan(repo);
+        await scans.SetChecksAsync(scan.Id, what, ct);
+        scan = scan with { Checks = what };
+        ILlmProvider? provider = null;
+        if (aiOn)
+        {
+            provider = providers.Resolve(repo.Provider);
+            await scans.SetProviderAsync(scan.Id, provider.Name, provider.Model, ct);
+        }
 
         var iterations = await ado.ListIterationsAsync(repo.Id, pr.PullRequestId, ct);
         int? iteration = iterations.Count == 0 ? null : iterations.Max(i => i.Id);
         if (iteration is { } itv) await scans.SetIterationAsync(scan.Id, itv, ct);
         scan = scan with { IterationId = iteration };
-        await ado.SetStatusAsync(repo.Id, pr.PullRequestId, "pending", "AI scan in progress", publisher.ReportUrl(scan.Id), iteration, ct);
+        await ado.SetStatusAsync(repo.Id, pr.PullRequestId, "pending", $"PR scan in progress ({what})", publisher.ReportUrl(scan.Id), iteration, ct);
 
         var fork = pr.ForkSource?.Repository;
         var fetched = await git.FetchAsync(new GitFetchRequest(
@@ -108,6 +118,11 @@ public sealed class ScanProcessor(
 
         // List the changed files first and apply the skip rules by path, so a huge lock file never becomes diff text.
         var changes = await git.ListChangesAsync(repo.Id, fetched.MergeBase, fetched.SourceSha, 16L * 1024 * 1024, ct);
+
+        // The built-in scanners run first, over the whole PR diff (also when the AI review is incremental, and over files the AI skips).
+        // A scanner that fails or times out fails the scan: it is never ignored.
+        var builtIn = await scannerRunner.RunAsync(repo, repo.Id, fetched, changes, ct);
+
         var globRx = O.Scan.EffectiveSkipGlobs.Select(SkipRules.ToRegex).ToList();
         List<ChangedFile> candidates = [];
         List<Skipped> preSkipped = [];
@@ -118,12 +133,23 @@ public sealed class ScanProcessor(
         }
 
         var configHash = ScanFingerprint.ConfigHash(O.Scan);
-        var plan = await planner.PlanAsync(scan, provider, configHash, candidates, ct);
-        var diff = plan.ToReview.Count == 0
-            ? new GitDiff("", false)
-            : await git.DiffPathsAsync(repo.Id, fetched.MergeBase, fetched.SourceSha, plan.ToReview.Select(c => c.Path).ToList(), (long)O.Scan.MaxDiffTokens * 3 * 3, ct);
-        if (diff.Truncated) throw new ScanFailedException("PR too large");
-        var files = DiffParser.Parse(diff.Text);
+        ReviewPlan plan;
+        List<DiffFile> files;
+        if (aiOn)
+        {
+            plan = await planner.PlanAsync(scan, provider!, configHash, candidates, ct);
+            // "PR too large" applies to the AI review only: the scanners read file by file and have their own limits.
+            var diff = plan.ToReview.Count == 0
+                ? new GitDiff("", false)
+                : await git.DiffPathsAsync(repo.Id, fetched.MergeBase, fetched.SourceSha, plan.ToReview.Select(c => c.Path).ToList(), (long)O.Scan.MaxDiffTokens * 3 * 3, ct);
+            if (diff.Truncated) throw new ScanFailedException("PR too large");
+            files = DiffParser.Parse(diff.Text);
+        }
+        else
+        {
+            plan = new ReviewPlan(ReviewPlan.BuiltInOnly, "the AI review is switched off for this repository", [], []);
+            files = [];
+        }
         var view = new DiffView(
             changes.Where(c => c.Status != 'D').Select(c => c.Path).ToHashSet(StringComparer.Ordinal),
             preSkipped.Select(s => s.Path).ToHashSet(StringComparer.Ordinal));
@@ -132,65 +158,98 @@ public sealed class ScanProcessor(
         var ourId = await self.GetAsync(ct);
         var threads = (await ado.ListThreadsAsync(repo.Id, pr.PullRequestId, ct)).Where(t => BotIdentity.IsOurs(t, ourId)).ToList();
         var earlier = await sync.SyncAsync(repo.Id, pr.PullRequestId, await findings.ListForPrAsync(repo.Id, pr.PullRequestId, ct), threads, ct);
-        var earlierForPrompt = earlier.Where(e => e.State == FindingState.Open)
+        // Built-in rows never go to the AI: not in the prompt with an id, not to the check of earlier findings, not to the reconciler.
+        var earlierAi = earlier.Where(e => !e.IsBuiltIn).ToList();
+        var earlierForPrompt = earlierAi.Where(e => e.State == FindingState.Open)
             .Select(e => new EarlierFinding(e.Id, e.File, e.Line, e.Severity, e.Title, e.Waived)).ToList();
+        var builtInNotes = builtIn.Findings.Where(b => !b.Finding.Existing)
+            .Select(b => new BuiltInNote(b.Finding.File, b.Finding.Line, b.Finding.Severity, b.Finding.Title)).ToList();
 
-        var allPaths = changes.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
-        var (toCheck, changedSince, changedFiles) = await SelectChecksAsync(repo.Id, scan, earlier, view, allPaths, ct);
-
-        // The review and the check of earlier findings do not depend on each other, so they run side by side.
         var budget = new ScanBudget(O.Scan);
-        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var checkTask = checker.CheckAsync(new CheckRequest(repo.Id, fetched.SourceSha, toCheck, changedFiles, provider, budget), both.Token);
-        ReviewResult review;
-        try
+        ReviewResult review = new("", [], []);
+        Dictionary<long, CheckVerdict> verdicts = [];
+        HashSet<long> changedSince = [];
+        HashSet<string> skippedNow = new(StringComparer.Ordinal);
+        if (aiOn)
         {
-            review = await reviewer.ReviewAsync(new ReviewInput(pr.Title, pr.Description, files, earlierForPrompt, provider,
-                git.OpenReader(repo.Id, fetched.SourceSha), budget, preSkipped), both.Token);
+            var allPaths = changes.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+            var (toCheck, changed, changedFiles) = await SelectChecksAsync(repo.Id, scan, earlierAi, view, allPaths, ct);
+            changedSince = changed;
+
+            // The review and the check of earlier findings do not depend on each other, so they run side by side.
+            using var both = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var checkTask = checker.CheckAsync(new CheckRequest(repo.Id, fetched.SourceSha, toCheck, changedFiles, provider!, budget), both.Token);
+            try
+            {
+                review = await reviewer.ReviewAsync(new ReviewInput(pr.Title, pr.Description, files, earlierForPrompt, provider!,
+                    git.OpenReader(repo.Id, fetched.SourceSha), budget, preSkipped, builtInNotes), both.Token);
+            }
+            catch
+            {
+                await both.CancelAsync();
+                try { await checkTask; } catch (Exception) { /* the review's failure is the one that counts */ }
+                throw;
+            }
+            verdicts = await checkTask;
+            // Not reviewed after all: skipped by the reviewer, or never parsed under its own name (git quotes unusual names in a diff).
+            var parsed = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+            skippedNow = review.Skipped.Select(s => s.Path).Concat(plan.ToReview.Where(c => !parsed.Contains(c.Path)).Select(c => c.Path)).ToHashSet(StringComparer.Ordinal);
         }
-        catch
-        {
-            await both.CancelAsync();
-            try { await checkTask; } catch (Exception) { /* the review's failure is the one that counts */ }
-            throw;
-        }
-        var verdicts = await checkTask;
-        // Not reviewed after all: skipped by the reviewer, or never parsed under its own name (git quotes unusual names in a diff).
-        var parsed = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
-        var skippedNow = review.Skipped.Select(s => s.Path).Concat(plan.ToReview.Where(c => !parsed.Contains(c.Path)).Select(c => c.Path)).ToHashSet(StringComparer.Ordinal);
 
         // A push during the scan makes this result stale: post nothing.
         var again = await ado.GetPullRequestAsync(repo.Id, pr.PullRequestId, ct);
         if (again is null || !scan.Matches(again) || again.Status != "active") throw new OutdatedCommitException();
 
-        var anchored = Anchoring.Anchor(review.Findings, files);
-        var rows = Reconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, anchored, verdicts, changedSince,
-            new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)));
+        List<FindingRow> rows;
+        if (aiOn)
+        {
+            // The stored line text of an AI finding is the diff line: secrets in it are replaced before anything is stored.
+            var anchored = Anchoring.Anchor(review.Findings, files).Select(a => a with { LineText = SecretRedactor.RedactLine(a.LineText, int.MaxValue) }).ToList();
+            rows = Reconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlierAi, anchored, verdicts, changedSince,
+                new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)));
+        }
+        else
+        {
+            // Built-in only: the AI findings stay open exactly as they are (and stay linked to this scan, so retention keeps them).
+            rows = [.. earlierAi.Where(e => e.State == FindingState.Open).Select(e => e with { LastScanId = scan.Id })];
+        }
+        rows.AddRange(BuiltInReconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, builtIn, view.ChangedPaths));
 
         var gate = Gate.Result(rows, repo.Gate);
         // Files the reviewer skipped after parsing count as skipped too: the next scan must not carry them over and lose them from the list.
         var outcomes = changes.Select(c => new ScanFile(c.Path, c.BaseBlob, c.SourceBlob,
-            skippedNow.Contains(c.Path) ? FileOutcome.Skipped : plan.Carried.Contains(c) ? FileOutcome.Carried : FileOutcome.Reviewed)).ToList();
-        var note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
-        var summary = review.Summary.Length > 0 ? review.Summary
-            : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";
+            !aiOn || skippedNow.Contains(c.Path) ? FileOutcome.Skipped : plan.Carried.Contains(c) ? FileOutcome.Carried : FileOutcome.Reviewed)).ToList();
+        string note, summary;
+        if (aiOn)
+        {
+            note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
+            summary = review.Summary.Length > 0 ? review.Summary
+                : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";
+        }
+        else
+        {
+            var fresh = rows.Count(r => r.IsBuiltIn && r.State == FindingState.Open && !r.Existing);
+            var old = rows.Count(r => r.IsBuiltIn && r.State == FindingState.Open && r.Existing);
+            note = "Only the built-in checks ran for this repository.";
+            summary = $"Built-in checks only. Open findings from this pull request: {fresh}. Existing problems in touched files (report only): {old}.";
+        }
+        List<SkippedFile> skippedList = [.. review.Skipped.Select(s => new SkippedFile(s.Path, s.Reason)), .. builtIn.Skipped.Select(s => new SkippedFile(s.Path, s.Reason))];
         var saved = await scans.SaveResultAsync(scan.Id, gate, summary, gate, budget.InputTokens, budget.OutputTokens, budget.ToolCalls,
-            rows, review.Skipped.Select(s => new SkippedFile(s.Path, s.Reason)).ToList(),
-            new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes), ct);
+            rows, skippedList, new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes), ct);
         if (!saved) return; // superseded while reviewing
 
-        var fresh = (await scans.GetAsync(scan.Id, ct))!;
+        var fresh2 = (await scans.GetAsync(scan.Id, ct))!;
         try
         {
             // Publishing is tied to shutdown only: a timeout or a supersede check must not leave threads half posted.
-            await publisher.PublishAsync(fresh, repo, again, shutdown);
+            await publisher.PublishAsync(fresh2, repo, again, shutdown);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { throw; }
         catch (Exception e)
         {
             log.LogError(e, "publishing scan {Id} failed", scan.Id);
             await scans.MarkPublishFailedAsync(scan.Id, "could not publish the results to Azure DevOps", CancellationToken.None);
-            await TryPostErrorAsync(fresh, "could not publish the results");
+            await TryPostErrorAsync(fresh2, "could not publish the results");
         }
     }
 
@@ -269,7 +328,7 @@ public sealed class ScanProcessor(
             var pr = await ado.GetPullRequestAsync(repo.Id, scan.PrId, cts.Token);
             // Only while the PR still points at the scanned commit; a status for an old commit would mislead.
             if (pr is null || !scan.Matches(pr)) return;
-            var desc = ("AI scan error: " + message);
+            var desc = "PR scan error: " + message;
             await ado.SetStatusAsync(repo.Id, scan.PrId, "error", desc.Length > 250 ? desc[..250] : desc, publisher.ReportUrl(scan.Id), (int?)scan.IterationId, cts.Token);
         }
         catch (Exception e)

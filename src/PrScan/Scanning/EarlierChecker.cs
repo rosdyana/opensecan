@@ -3,6 +3,7 @@ using PrScan.Ai;
 using PrScan.Data;
 using PrScan.Git;
 using PrScan.Options;
+using PrScan.Scanners;
 
 namespace PrScan.Scanning;
 
@@ -55,8 +56,9 @@ public sealed class EarlierChecker(GitService git, IOptions<PrScanOptions> optio
             var asked = group.Select(i => i.Id).ToHashSet();
             var user = Prompts.CheckUser(Prompts.NewDelimiterId(), index, count, group, req.ChangedSinceFiles);
             var session = req.Provider.Start(Prompts.CheckSystem(), ReviewTools.CheckDefinitions);
-            return await ToolLoop.RunAsync(new LoopSpec<Dictionary<long, CheckVerdict>>(session, user, ReviewTools.SubmitChecksName,
+            var verdicts = await ToolLoop.RunAsync(new LoopSpec<Dictionary<long, CheckVerdict>>(session, user, ReviewTools.SubmitChecksName,
                 json => CheckValidator.Validate(json, asked), reader, req.Budget, req.Provider.Limits), ct);
+            return verdicts.ToDictionary(v => v.Key, v => v.Value with { Reason = SecretRedactor.Redact(v.Value.Reason) });
         }
         catch (Exception e) when (e is ScanFailedException or LlmException or GitException)
         {
@@ -84,7 +86,9 @@ public sealed class EarlierChecker(GitService git, IOptions<PrScanOptions> optio
         if (now is null) hint = "Hint: the file does not exist, or is not text, at the current commit.";
         else if (f.LineText.Length > 0)
         {
-            var still = now.ReplaceLineEndings("\n").Split('\n').Any(l => Anchoring.NormalizeLine(l) == f.LineText);
+            // The stored line text has its secrets replaced, so the current lines are compared the same way.
+            var redacted = f.LineText.Contains("[REDACTED:", StringComparison.Ordinal);
+            var still = now.ReplaceLineEndings("\n").Split('\n').Any(l => Anchoring.NormalizeLine(redacted ? SecretRedactor.RedactLine(l, int.MaxValue) : l) == f.LineText);
             hint = still
                 ? "Hint: the reported line still exists in the file. That alone does not mean the problem is still there."
                 : "Hint: the reported line no longer exists as written. That is only a hint: the problem may have moved, been rewritten, or been fixed elsewhere.";

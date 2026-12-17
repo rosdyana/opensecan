@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using PrScan.Ado;
 using PrScan.Data;
 using PrScan.Options;
+using PrScan.Scanners;
 
 namespace PrScan.Scanning;
 
@@ -12,7 +13,7 @@ namespace PrScan.Scanning;
 /// carries a fingerprint property, so a thread whose id was never saved is found again instead of duplicated.
 /// </summary>
 public sealed class ScanPublisher(
-    IAdoClient ado, BotIdentity self, ThreadSync sync, ScanStore scans, FindingStore findings,
+    IAdoClient ado, BotIdentity self, ThreadSync sync, ScanStore scans, FindingStore findings, ScannerRunner runner,
     IOptions<PrScanOptions> options, ILogger<ScanPublisher> log)
 {
     public string ReportUrl(long scanId) => options.Value.PublicBaseUrl.TrimEnd('/') + "/scans/" + scanId;
@@ -41,7 +42,7 @@ public sealed class ScanPublisher(
         // The final status comes last: nothing above can leave a "succeeded" behind a failed publish.
         var status = failed ? ScanStatus.Failed : ScanStatus.Succeeded;
         await scans.SetGateAsync(scan.Id, status, status, ct);
-        await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed), iteration, ct);
+        await PostStatusAsync(scan, repo, pr, status, Describe(rows, repo.Gate, failed, scan.Checks ?? runner.WhatRan(repo)), iteration, ct);
         await scans.SetPublishedAsync(scan.Id, ct);
     }
 
@@ -53,33 +54,38 @@ public sealed class ScanPublisher(
         await scans.SavePrStateAsync(ps with { LastStatus = state, LastStatusCommit = scan.SourceCommit }, ct);
     }
 
-    public static string Describe(IReadOnlyList<FindingRow> rows, string gate, bool failed)
+    /// <summary>The status text. <paramref name="what"/> says what ran, so a built-in only scan never claims to be AI.</summary>
+    public static string Describe(IReadOnlyList<FindingRow> rows, string gate, bool failed, string what)
     {
         var open = OpenRows(rows).ToList();
-        if (!failed) return open.Count == 0 ? "AI scan passed: no open findings" : $"AI scan passed: {open.Count} open finding(s) below the {gate} gate";
+        if (!failed) return open.Count == 0 ? $"PR scan passed ({what}): no open findings" : $"PR scan passed ({what}): {open.Count} open finding(s) below the {gate} gate";
         var min = Severities.Rank(gate);
         var counts = Severities.All.Where(s => Severities.Rank(s) >= min)
             .Select(s => (s, n: open.Count(r => r.Severity == s))).Where(x => x.n > 0)
             .Select(x => $"{x.n} {x.s}");
-        return $"AI scan failed: {string.Join(", ", counts)} (gate: {gate} or higher)";
+        return $"PR scan failed ({what}): {string.Join(", ", counts)} (gate: {gate} or higher)";
     }
 
-    private static IEnumerable<FindingRow> OpenRows(IEnumerable<FindingRow> rows) => rows.Where(r => r.State == FindingState.Open && !r.Waived);
+    private static IEnumerable<FindingRow> OpenRows(IEnumerable<FindingRow> rows) => rows.Where(r => r.State == FindingState.Open && !r.Waived && !r.Existing);
 
     private async Task PublishFindingAsync(ScanRow scan, RepoRow repo, AdoPullRequest pr, FindingRow row, List<AdoThread> threads,
         Dictionary<string, int> changeIds, int iteration, string ourId, CancellationToken ct)
     {
         var prId = pr.PullRequestId;
+        // Problems that were already in the file are only counted in the summary: no comment, no thread.
+        if (row.Existing) return;
         if (row.State == FindingState.Fixed)
         {
+            var switchedOff = row.Reason == BuiltInReconciler.SwitchedOff;
+            var closeAs = switchedOff ? "closed" : "fixed";
             if (row.ThreadId is { } tid && row.ThreadStatus is not ("fixed" or "closed" or "wontFix" or "byDesign"))
             {
-                await ado.SetThreadStatusAsync(repo.Id, prId, (int)tid, "fixed", ct);
-                await findings.UpdateThreadStateAsync(row with { ThreadStatus = "fixed" }, ct);
+                await ado.SetThreadStatusAsync(repo.Id, prId, (int)tid, closeAs, ct);
+                await findings.UpdateThreadStateAsync(row with { ThreadStatus = closeAs }, ct);
             }
             if (row is { ThreadId: { } fixedThread, FixedCommit: { } fixedIn })
                 await EnsureReplyAsync(repo, prId, threads, row, (int)fixedThread, $"fixed:{row.Id}:{fixedIn}", ourId,
-                    $"Fixed in commit {Short(fixedIn)}: {MarkdownSanitizer.Neutralize(row.Reason ?? "the problem is gone")}", ct);
+                    (switchedOff ? "Closed" : "Fixed") + $" in commit {Short(fixedIn)}: {MarkdownSanitizer.Neutralize(row.Reason ?? "the problem is gone")}", ct);
             return;
         }
 
@@ -150,7 +156,7 @@ public sealed class ScanPublisher(
     {
         var thread = threads.FirstOrDefault(t => t.Id == threadId);
         if (thread is null || row.LastReplyKey == key || HasReply(thread, key, ourId)) return;
-        var content = text + "\n\n<sub>AI scan</sub>\n" + Marker(key);
+        var content = text + "\n\n<sub>PR scan</sub>\n" + Marker(key);
         try { await ado.AddCommentAsync(repo.Id, prId, threadId, content, ct); }
         catch (AdoException e) when (e.Transient)
         {
@@ -191,7 +197,8 @@ public sealed class ScanPublisher(
         List<AdoThread> threads, CancellationToken ct)
     {
         var prId = pr.PullRequestId;
-        var content = SummaryContent(scan, repo, rows, failed);
+        var notScanned = (await scans.SkippedAsync(scan.Id, ct)).Count(x => x.Reason.StartsWith("not scanned by", StringComparison.Ordinal));
+        var content = SummaryContent(scan, repo, rows, failed, notScanned);
         var ps = await scans.GetPrStateAsync(repo.Id, prId, ct);
         var thread = ps.SummaryThreadId is { } id ? threads.FirstOrDefault(t => t.Id == id) : null;
         thread ??= threads.FirstOrDefault(t => t.Prop(ThreadSync.KindProp) == "summary");
@@ -209,17 +216,23 @@ public sealed class ScanPublisher(
         await scans.SavePrStateAsync(ps with { SummaryThreadId = thread.Id, SummaryCommentId = commentId }, ct);
     }
 
-    private string SummaryContent(ScanRow scan, RepoRow repo, IReadOnlyList<FindingRow> rows, bool failed)
+    private string SummaryContent(ScanRow scan, RepoRow repo, IReadOnlyList<FindingRow> rows, bool failed, int notScanned)
     {
         var open = OpenRows(rows).ToList();
         var sb = new StringBuilder();
-        sb.Append(failed ? "## AI scan: FAILED\n\n" : "## AI scan: passed\n\n");
+        sb.Append(failed ? "## PR scan: FAILED\n\n" : "## PR scan: passed\n\n");
+        sb.Append($"Checks that ran: {scan.Checks ?? runner.WhatRan(repo)}.\n\n");
         sb.Append($"The gate fails the PR on an open finding of severity **{repo.Gate}** or higher.\n\n");
         sb.Append("| Severity | Open |\n|---|---|\n");
         foreach (var s in Severities.All) sb.Append($"| {s} | {open.Count(r => r.Severity == s)} |\n");
         var waived = rows.Count(r => r.State == FindingState.Open && r.Waived);
-        var fixedN = rows.Count(r => r.State == FindingState.Fixed);
+        var fixedN = rows.Count(r => r.State == FindingState.Fixed && !r.Existing);
         sb.Append($"\nWaived: {waived}. Fixed: {fixedN}.\n\n");
+        var existing = rows.Count(r => r.State == FindingState.Open && r.Existing && !r.Waived);
+        if (existing > 0)
+            sb.Append($"Existing problems in touched files (report only, not counted by the gate): {existing}. See the report.\n\n");
+        if (notScanned > 0)
+            sb.Append($"Not fully scanned by the built-in checks: {notScanned} file(s), because of a size limit or an unreadable file. The report lists them.\n\n");
 
         if (!string.IsNullOrWhiteSpace(scan.ReviewKind))
             sb.Append($"Review: **{scan.ReviewKind}**. {MarkdownSanitizer.Neutralize(scan.ReviewNote ?? "")}\n\n");
@@ -249,7 +262,7 @@ public sealed class ScanPublisher(
         sb.Append(MarkdownSanitizer.Neutralize(r.Body)).Append("\n\n");
         if (!string.IsNullOrWhiteSpace(r.Suggestion))
             sb.Append("**Suggested fix**\n\n").Append(MarkdownSanitizer.Neutralize(r.Suggestion)).Append("\n\n");
-        sb.Append($"<sub>AI scan, [report]({ReportUrl(scan.Id)})</sub>");
+        sb.Append($"<sub>PR scan ({(r.IsBuiltIn ? "built-in check " + CodeSafe(r.RuleId) : "AI review")}), [report]({ReportUrl(scan.Id)})</sub>");
         return sb.ToString();
     }
 

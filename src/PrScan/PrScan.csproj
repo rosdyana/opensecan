@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Data/Migrations/*.sql" />
+    <EmbeddedResource Include="Scanners/Rules/*.json" />
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 

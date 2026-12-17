@@ -1,0 +1,211 @@
+[
+  {
+    "id": "py-sql-concat",
+    "title": "SQL built from strings",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "(?:\\b(?:f|rf|fr)[\"'][^\"']*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"']*\\{[A-Za-z_]|[\"'][^\"']*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"']*[\"']\\s*(?:\\+|%\\s*[\\w(]|\\.format\\s*\\())|(?i:\\b\\w*(?:query|execute|raw|sql|command)\\w*\\b[^\\n]*(?:\\b(?:f|rf|fr)[\"'][^\"']*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"']*\\{[A-Za-z_]|[\"'][^\"']*\\b(?:SELECT\\b[^\"'`]*\\bFROM|INSERT\\s+INTO|UPDATE\\b[^\"'`]*\\bSET|DELETE\\s+FROM)\\b[^\"']*[\"']\\s*(?:\\+|%\\s*[\\w(]|\\.format\\s*\\()))",
+    "message": "A SQL statement is put together from strings. If any part comes from a user, this allows SQL injection.",
+    "fix": "Pass the values as query parameters (cursor.execute(sql, params)) and never format them into the statement.",
+    "matches": [
+      "cur.execute(\"SELECT * FROM t WHERE id = %s\" % user_id)",
+      "cur.execute(f\"SELECT * FROM t WHERE id = {user_id}\")",
+      "q = \"DELETE FROM t WHERE id = \" + str(i)",
+      "cur.execute(\"select * from t where id = \" + str(i))"
+    ],
+    "nonMatches": [
+      "cur.execute(\"SELECT * FROM t WHERE id = %s\", (user_id,))",
+      "label = \"Total: \" + str(count)",
+      "hint = f\"Select a value from {name}\"",
+      "msg = \"Delete from your list \" + item",
+      "title = \"Update %s set by admin\" % who"
+    ]
+  },
+  {
+    "id": "py-tls-verification-off",
+    "title": "TLS certificate checks are switched off",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "\\bssl\\._create_unverified_context\\b|\\bcheck_hostname\\s*=\\s*False\\b|\\bssl\\.CERT_NONE\\b|(?:\\b(?:requests|httpx|session|client|http|urllib3)\\.\\w+|\\b(?:Session|Client|AsyncClient)\\s*)\\([^\\n]*\\bverify\\s*=\\s*False\\b",
+    "message": "Switching off certificate verification lets anyone on the network impersonate the server.",
+    "fix": "Keep verification on. For a private certificate authority, pass its certificate file (verify='/path/ca.pem').",
+    "matches": [
+      "resp = requests.get(url, verify=False)",
+      "ctx.check_hostname = False",
+      "c = httpx.Client(verify=False)"
+    ],
+    "nonMatches": [
+      "resp = requests.get(url, verify=True)",
+      "resp = requests.get(url)",
+      "checker.run(strict=True, verify=False)"
+    ]
+  },
+  {
+    "id": "py-weak-crypto",
+    "title": "Weak hash or cipher",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "\\bhashlib\\.(?:md5|sha1)\\s*\\(|\\b(?:DES3?|ARC4|Blowfish)\\.new\\s*\\(|\\bMODE_ECB\\b",
+    "exclude": "usedforsecurity\\s*=\\s*False",
+    "message": "MD5, SHA-1, DES and the ECB mode are broken for security use (passwords, signatures, encryption).",
+    "fix": "Use SHA-256 or better, a password hash such as bcrypt or argon2 for passwords, and AES-GCM for encryption. For a non-security checksum, pass usedforsecurity=False.",
+    "matches": [
+      "h = hashlib.md5(data)",
+      "cipher = AES.new(key, AES.MODE_ECB)"
+    ],
+    "nonMatches": [
+      "h = hashlib.sha256(data)",
+      "h = hashlib.md5(data, usedforsecurity=False)"
+    ]
+  },
+  {
+    "id": "py-unsafe-deserialization",
+    "title": "Unsafe deserialization",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "\\b(?:c?[Pp]ickle|dill|marshal)\\.loads?\\s*\\(|\\byaml\\.(?:unsafe_load|load)\\s*\\(|\\bjsonpickle\\.decode\\s*\\(",
+    "exclude": "\\b(?:Safe|CSafe)Loader\\b",
+    "message": "pickle, marshal and an unsafe YAML loader can run code that is hidden in the data.",
+    "fix": "Use json for data, or yaml.safe_load. Never unpickle data from outside.",
+    "matches": [
+      "obj = pickle.loads(blob)",
+      "cfg = yaml.load(text)"
+    ],
+    "nonMatches": [
+      "cfg = yaml.load(text, Loader=yaml.SafeLoader)",
+      "cfg = yaml.safe_load(text)"
+    ]
+  },
+  {
+    "id": "py-command-execution",
+    "title": "Shell command built from a value",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "\\bshell\\s*=\\s*True\\b|\\bos\\.(?:system|popen)\\s*\\(\\s*(?:f[\"']|[\"'][^\"']*[\"']\\s*[+%]|[A-Za-z_])",
+    "message": "The command runs in a shell. If a value from outside is part of it, an attacker can run other commands.",
+    "fix": "Pass the command as a list without shell=True, and validate the values.",
+    "matches": [
+      "subprocess.run(cmd, shell=True)",
+      "os.system(\"ls \" + path)",
+      "os.system(command)"
+    ],
+    "nonMatches": [
+      "subprocess.run([\"ls\", path])",
+      "os.system(\"clear\")"
+    ]
+  },
+  {
+    "id": "py-eval-exec",
+    "title": "eval or exec with a dynamic value",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "(?:^|[^.\\w])(?:eval|exec)\\s*\\(\\s*[^\"')\\s]",
+    "message": "eval and exec run text as code. If any part comes from outside, an attacker can run their own code.",
+    "fix": "Use ast.literal_eval for literals, json for data, or call functions directly.",
+    "matches": [
+      "result = eval(user_input)",
+      "exec(code)"
+    ],
+    "nonMatches": [
+      "value = ast.literal_eval(text)",
+      "model.eval()",
+      "x = eval(\"1 + 1\")"
+    ]
+  },
+  {
+    "id": "py-insecure-random",
+    "title": "random module used for a token or secret",
+    "severity": "medium",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "(?i)\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf|api_?key)\\w*\\b[^;\\n]{0,80}\\brandom\\.(?:random|randint|choice|choices|randrange|getrandbits)\\s*\\(|\\brandom\\.(?:random|randint|choice|choices|randrange|getrandbits)\\s*\\([^;\\n]{0,80}\\b\\w*(?:token|secret|password|passwd|session|nonce|otp|salt|csrf)",
+    "message": "The random module is predictable, so a token or secret made with it can be guessed.",
+    "fix": "Use the secrets module (secrets.token_urlsafe, secrets.choice).",
+    "matches": [
+      "token = \"\".join(random.choice(chars) for _ in range(32))",
+      "session_id = random.randint(0, 10**12)"
+    ],
+    "nonMatches": [
+      "delay = random.random() * 2",
+      "item = random.choice(items)"
+    ]
+  },
+  {
+    "id": "py-cors-any-origin-credentials",
+    "title": "CORS allows any origin together with credentials",
+    "severity": "high",
+    "category": "security",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "origins?\\s*=\\s*[\"']\\*[\"'][^\\n]*supports_credentials\\s*=\\s*True|supports_credentials\\s*=\\s*True[^\\n]*origins?\\s*=\\s*[\"']\\*[\"']",
+    "message": "Any website could make requests with the visitor's cookies and read the answers.",
+    "fix": "List the exact origins that are allowed instead of *.",
+    "matches": [
+      "CORS(app, origins=\"*\", supports_credentials=True)",
+      "CORS(app, supports_credentials=True, origins=\"*\")"
+    ],
+    "nonMatches": [
+      "CORS(app, origins=[\"https://app.example.org\"], supports_credentials=True)",
+      "CORS(app, origins=\"*\")"
+    ]
+  },
+  {
+    "id": "py-debugger-statement",
+    "title": "Debugger call left in the code",
+    "severity": "medium",
+    "category": "bug",
+    "scanner": "code",
+    "languages": [
+      "py"
+    ],
+    "globs": [],
+    "pattern": "^\\s*(?:import\\s+i?pdb(?:\\s*;\\s*i?pdb\\.set_trace\\s*\\(\\s*\\))?|i?pdb\\.set_trace\\s*\\(\\s*\\)|breakpoint\\s*\\(\\s*\\))\\s*$",
+    "message": "This call stops the program in a debugger and was probably left in by mistake.",
+    "fix": "Remove the call.",
+    "matches": [
+      "    breakpoint()",
+      "import pdb; pdb.set_trace()"
+    ],
+    "nonMatches": [
+      "breakpoints = []",
+      "def breakpoint_hit(): pass"
+    ]
+  }
+]

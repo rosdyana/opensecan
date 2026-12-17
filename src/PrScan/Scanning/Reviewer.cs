@@ -3,12 +3,13 @@ using Microsoft.Extensions.Options;
 using PrScan.Ai;
 using PrScan.Git;
 using PrScan.Options;
+using PrScan.Scanners;
 
 namespace PrScan.Scanning;
 
 public sealed record ReviewInput(
     string Title, string? Description, IReadOnlyList<DiffFile> Diff, IReadOnlyList<EarlierFinding> Earlier,
-    ILlmProvider Provider, ICodeReader Reader, ScanBudget Budget, IReadOnlyList<Skipped>? PreSkipped = null);
+    ILlmProvider Provider, ICodeReader Reader, ScanBudget Budget, IReadOnlyList<Skipped>? PreSkipped = null, IReadOnlyList<BuiltInNote>? BuiltIn = null);
 
 public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> log)
 {
@@ -60,7 +61,8 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             var id = Prompts.NewDelimiterId();
             var paths = part.Files.Select(f => f.Path).ToHashSet();
             var earlier = input.Earlier.Where(e => paths.Contains(e.File)).ToList();
-            var user = Prompts.User(id, input.Title, input.Description, index, count, part.Files.Select(DiffParser.Render), earlier);
+            var user = Prompts.User(id, input.Title, input.Description, index, count, part.Files.Select(DiffParser.Render), earlier,
+                input.BuiltIn?.Where(b => paths.Contains(b.File)).ToList());
             // Exactly the findings the prompt lists (it shows at most 50 of each kind) may be named in known_id.
             var known = earlier.Where(e => !e.Waived).Take(Prompts.MaxListed).Concat(earlier.Where(e => e.Waived).Take(Prompts.MaxListed))
                 .ToDictionary(e => e.Id, e => e.File);
@@ -68,7 +70,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             var result = await ToolLoop.RunAsync(new LoopSpec<Submission>(session, user, ReviewTools.SubmitName, json => SubmissionValidator.Validate(json, known),
                 input.Reader, input.Budget, limits), ct);
             log.LogDebug("review part {Index}/{Count} done", index, count);
-            return result;
+            return Redacted(result);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -77,6 +79,10 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             throw;
         }
     }
+
+    /// <summary>What the model wrote is redacted before it is stored or posted: it may repeat something it saw in a tool result.</summary>
+    private static Submission Redacted(Submission s) => new(SecretRedactor.Redact(s.Summary),
+        [.. s.Findings.Select(f => f with { Title = SecretRedactor.Redact(f.Title), Explanation = SecretRedactor.Redact(f.Explanation), Suggestion = f.Suggestion is null ? null : SecretRedactor.Redact(f.Suggestion) })]);
 
     /// <summary>
     /// Two findings with the same file, line, category and title are one problem: the whole finding with the worse severity is kept.

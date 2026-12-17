@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using PrScan.Scanners;
 
 namespace PrScan.Scanning;
 
@@ -28,7 +29,8 @@ public static partial class Anchoring
                 text = hunk?.Lines.FirstOrDefault(l => l.NewLine == r.Line)?.Text;
             }
             var anchored = text is not null;
-            var norm = anchored ? NormalizeLine(text!) : "";
+            // The fingerprint is posted as a thread property: it is built from the line with secrets replaced, never from the raw line.
+            var norm = anchored ? NormalizeLine(SecretRedactor.RedactLine(text!, int.MaxValue)) : "";
             // Without an anchored line, the title tells two findings in one file apart.
             var basis = anchored ? norm : "title:" + NormalizeLine(r.Title);
             var fp = Fingerprint(r.File, r.Category, basis);

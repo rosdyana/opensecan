@@ -4,6 +4,7 @@ using PrScan.Ai;
 using PrScan.Data;
 using PrScan.Git;
 using PrScan.Options;
+using PrScan.Scanners;
 using PrScan.Scanning;
 
 namespace PrScan;
@@ -33,6 +34,16 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<GitService>();
         s.AddSingleton<IProviderRegistry, ProviderRegistry>();
 
+        // Built-in scanners (no AI). The rule files are validated when the application starts.
+        s.AddSingleton<RuleCatalog>();
+        s.AddSingleton<ScannerKey>();
+        s.AddSingleton<IScanner, SecretsScanner>();
+        s.AddSingleton<IScanner>(sp => new RuleScanner(sp.GetRequiredService<RuleCatalog>(), "code", "code rules"));
+        s.AddSingleton<IScanner>(sp => new RuleScanner(sp.GetRequiredService<RuleCatalog>(), "config", "config rules"));
+        s.AddSingleton<IScanner, SizeScanner>();
+        s.AddSingleton<ScannerRunner>();
+        s.AddHostedService<RuleCatalogCheck>();
+
         s.AddSingleton<Reviewer>();
         s.AddSingleton<EarlierChecker>();
         s.AddSingleton<IncrementalPlanner>();
@@ -55,6 +66,18 @@ public static class ServiceCollectionExtensions
         s.AddHostedService<RetentionService>();
         return s;
     }
+}
+
+/// <summary>Loads the rule files at startup, so a broken rule stops the application instead of silently finding nothing.</summary>
+public sealed class RuleCatalogCheck(RuleCatalog catalog, ILogger<RuleCatalogCheck> log) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        ScannerWarmup.Run();
+        log.LogInformation("{Count} built-in rules loaded", catalog.Rules.Count);
+        return Task.CompletedTask;
+    }
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 public sealed class DatabaseMigrationService(Db db) : IHostedService
