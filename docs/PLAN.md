@@ -96,6 +96,18 @@ Run first, inside the app, with repeatable results. Nothing is sent anywhere.
 - [ ] F67 "Built-in only" mode per repo: no AI at all
 - [ ] F68 Built-in findings go to the AI as known, so it does not report them twice
 
+**Code quality and AI slop**
+Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
+- [ ] F72 Built-in quality rules: unused code left behind, swallowed errors, `any`/`@ts-ignore`/`eslint-disable`
+  and `#pragma warning disable` without a reason, un-awaited promises and `async void`, blocking on async code,
+  mutable default arguments, bare `except`, magic numbers, skipped or focused tests
+- [ ] F73 Built-in slop rules: leftover chat text, "rest of the code here" and "in a real implementation"
+  placeholders, stub functions, comments that only repeat the code, tests that assert nothing
+- [ ] F74 AI quality review: needless abstraction or wrappers, code that duplicates a helper already in the repo,
+  pointless null checks and try/catch, dead options, style that differs from the surrounding code
+- [ ] F75 Quality findings never fail a PR by default; a repo can opt in
+- [ ] F76 At most 10 quality comments per PR, most important first; the rest appear only in the report
+
 **AI extras**
 - [ ] F69 Second AI check of each critical or high AI finding before it can fail the PR; rejected ones are
   listed in the report
@@ -153,6 +165,8 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - Waiving happens in Azure DevOps by closing the comment, so it follows Azure DevOps permissions,
   not the roles here.
 
+- Slop rules judge the code, not who wrote it. There is no reliable way to prove that code is AI-written, so
+  the tool never claims that.
 - Code rules match patterns and do not follow data through the program. They are fast and repeatable but
   shallower than the AI review.
 - Removing a secret in a later commit does not make it safe, because it stays in Git history. It must be replaced.

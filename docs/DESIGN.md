@@ -214,3 +214,16 @@ A failed verification keeps the finding as confirmed. Built-in findings skip thi
 
 **Trial mode:** the status is `succeeded` with the description "Trial: would have failed (n)". Scan errors still post
 `error`.
+
+## Quality and slop rules (stage A2)
+- Categories gain `quality`. Built-in quality and slop findings are `low` or `medium`. The gate ignores the category
+  unless the repo enables "quality can fail the PR".
+- C# rules use the Roslyn syntax tree (`Microsoft.CodeAnalysis.CSharp`, MIT), syntax only, no build and no analyzers
+  loaded from the PR. JavaScript/TypeScript and Python rules use a small in-house tokenizer that separates code,
+  comments and strings, so patterns do not match inside the wrong kind of text.
+- Rules that need type information or whole-program analysis (for example truly unused exports) are left to the AI.
+- "Comment repeats the code" compares normalized words of a comment with the identifiers of the next statement.
+  It needs a high overlap and at least 2 such comments in a file before reporting once per file.
+- The AI must name the existing helper, with file and line, before it may report duplication. The path is checked.
+- Every rule ships with matching and non-matching examples. Prefer missing a case over a false alarm.
+- The word "AI-generated" must not appear in findings or comments.
