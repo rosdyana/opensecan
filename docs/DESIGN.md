@@ -160,3 +160,26 @@ gate repost; new push during a scan; oversized PR; timeout; refusal; invalid too
 restart recovery; crash between thread creation and save; path traversal and option injection in tools; PAT absent
 from prompts, logs, arguments and error text; PAT not sent to another host; no provider fallback; role matrix for
 every page and action; hook auth; dev sign-in absent in Production; HTML and mention neutralization.
+
+## Engineering standards
+**Platform and dependencies**
+- .NET 10 (LTS) only. Stable package releases only, no previews.
+- Exact versions in `Directory.Packages.props` (central package management), `packages.lock.json` committed,
+  restore in locked mode for release builds.
+- `NuGetAudit` on, mode `all`, level `low`; audit warnings fail the build. nuget.org is the only source, set in
+  `nuget.config` with package source mapping.
+- Each package needs a reason in this file, a permissive licence and active maintenance.
+
+**Code**
+- `TreatWarningsAsErrors`, `AnalysisLevel` latest-recommended, `EnforceCodeStyleInBuild`, `.editorconfig`.
+- Async all the way with cancellation tokens; `IHttpClientFactory` or long-lived handlers; no sync-over-async.
+- Structured logs with a scan id on every line.
+
+**Performance**
+- Keep bare repos between scans and fetch only new commits.
+- Send the stable prompt part first so provider prompt caching works.
+- Run read-only tool calls of one turn in parallel, at most 4.
+- Stream git output with caps; never load a whole repository or an unbounded file into memory.
+- Index SQLite columns used for queue, PR lookup and list filters.
+
+**Security baseline:** OWASP ASVS level 2 is the checklist for the final review.
