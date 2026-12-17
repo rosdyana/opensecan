@@ -11,7 +11,7 @@ Technical details are in [DESIGN.md](DESIGN.md).
 | Stage | Content | Features | State |
 |---|---|---|---|
 | A | Scan engine: queue, Azure DevOps, Git, AI providers, comments, status | F1-F23, F30-F32, F54-F58 | In progress |
-| A2 | Built-in scanners, quality and slop rules, AI extras | F59-F76 | Next |
+| A2 | Smart scan, built-in scanners, quality and slop rules, AI extras | F59-F76, F80-F84 | Next |
 | B | Sign-in, roles, web pages, IIS install | F24-F29, F33, F51-F53, F77-F79 | |
 | C | First run on the real server, in trial mode | Checklist below | |
 | M2 | MCP server and `/fix-pr` | F43-F50 | |
@@ -134,6 +134,17 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
   pointless null checks and try/catch, dead options, style that differs from the surrounding code
 - [ ] F75 Quality findings never fail a PR by default; a repo can opt in
 - [ ] F76 At most 10 quality comments per PR, most important first; the rest appear only in the report
+
+**Smart scan**
+- [ ] F80 Large PRs are split into parts and reviewed in parallel, with a configurable limit per provider
+- [ ] F81 Lock files of any size: read as data in a stream, old and new package lists compared, changed packages
+  checked in parallel against the local vulnerability database. No AI
+- [ ] F82 After a new push, only files changed since the last scan are reviewed again; results for unchanged files
+  are kept. A manual re-scan, or a changed target, provider, model or rule set, reviews everything
+- [ ] F83 Separate check of every open earlier finding: the AI gets the finding with the old and new code, and must
+  answer fixed, present or unsure with a reason. Unsure stays open
+- [ ] F84 "Resolved" by a developer is a claim that the next scan verifies: confirmed, it stays resolved; still
+  present, the bot reopens it once and replies with the reason
 
 **AI extras**
 - [ ] F69 Second AI check of each critical or high AI finding before it can fail the PR; rejected ones are

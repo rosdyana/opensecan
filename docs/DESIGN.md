@@ -231,3 +231,32 @@ A failed verification keeps the finding as confirmed. Built-in findings skip thi
 - The AI must name the existing helper, with file and line, before it may report duplication. The path is checked.
 - Every rule ships with matching and non-matching examples. Prefer missing a case over a false alarm.
 - The word "AI-generated" must not appear in findings or comments.
+
+## Smart scan (stage A2, replaces the simpler rules above where they differ)
+**Parallel parts.** Batches run in parallel, limited by `MaxParallelRequests` per provider (Foundry 4, OpenAI type 1),
+shared by all scans. Token and tool limits are shared safely across parts. One failed part fails the scan. Results
+are merged in file order, so the outcome does not depend on timing. Near-identical findings on one line are merged.
+
+**Incremental review.** Store per scan the source commit, target, merge base, provider, model and a hash of prompt and
+rules. If all but the source commit match the last finished scan, and its commit is still available, review only
+files whose own PR diff changed since then. Every other finding is carried over unchanged. Any mismatch, a manual
+re-scan, or an earlier scan in `error` means a full review. The report says which kind it was.
+Built-in scanners always run on everything: they are cheap.
+
+**Earlier findings.** Not part of the review batches any more. A separate session checks them in groups, with the read
+tools. Input per finding: its text, the old code around it at `last_seen_commit`, and the current code or diff.
+Answer: `fixed`, `present` or `unsure`, with a reason of one or two sentences.
+- Skip the check, and keep the finding open, when nothing in the PR changed since `last_seen_commit`.
+- `fixed` is accepted when any file in the PR changed since `last_seen_commit`, because a fix can be in another file.
+- The line disappearing is only a hint given to the model. It no longer closes a finding by itself, unless the
+  whole file left the PR diff.
+- `unsure`, no answer or a failed check: stays open.
+- Built-in findings skip the AI: the scanner's own result decides.
+
+**Threads.** When a person set `fixed` or `closed`: verified fixed, leave it; still present, reactivate once and reply
+with the reason. A fixed finding gets a short reply saying in which commit.
+
+**Lock files.** Stream-parse base and head blobs (`package-lock.json` v1-v3, `yarn.lock`, `pnpm-lock.yaml`,
+`packages.lock.json`, `poetry.lock`, `uv.lock`, `go.sum`), limit 100 MB each, nesting and entry caps. Work on the set
+difference of (package, version). Splitting the text of a JSON file is not safe; splitting the package list is.
+Over a limit: "not checked" in the report and summary, never silent.
