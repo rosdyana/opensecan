@@ -15,6 +15,7 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 | Where scans run | In the app, not in a pipeline | PR authors can edit pipeline YAML, which could expose keys or fake a pass |
 | PR code | Read only, never built or executed | PR content is untrusted |
 | Certificates | Trusted through the Windows certificate store | No "accept any certificate" option |
+| Auto-fix | On the developer's PC, through MCP and Claude Code | Developer reviews and tests; the server needs no write access to code |
 | Extension | Private `.vsix`, uploaded to our own server | No Marketplace publishing |
 
 ## Features
@@ -64,13 +65,24 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 - [ ] F32 Interrupted scans are retried once on startup, then marked `error`
 - [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
 
-### Milestone 2: Azure DevOps extension
+### Milestone 2: MCP server for Claude Code
+Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's PC, never on the server.
+- [ ] F43 Tool: find the PR for the current repo and branch
+- [ ] F44 Tool: get a PR's result and open findings (file, line, explanation, suggested fix, scanned commit)
+- [ ] F45 Tool: get one finding in full
+- [ ] F46 Tool: request a re-scan and read its progress
+- [ ] F47 Personal access tokens, created and revoked in the web app, stored hashed, with expiry
+- [ ] F48 No tool can waive a finding, change the gate or set a PR status
+- [ ] F49 A `/fix-pr` command for Claude Code: get findings, check each is real, fix, run tests, show the diff
+- [ ] F50 Setup guide for developers, including certificate trust
+
+### Milestone 3: Azure DevOps extension
 - [ ] F34 **AI Scan** tab on the PR: result, findings, report link
 - [ ] F35 Re-scan button in the tab
 - [ ] F36 Page under Repos listing recent scans
 - [ ] F37 `.vsix` build script and upload guide
 
-### Milestone 3: later
+### Milestone 4: later
 - [ ] F38 Per-repo rules file, read from the target branch so a PR cannot weaken its own rules
 - [ ] F39 Mark as false positive, remembered for that repo
 - [ ] F40 Trends per repo: findings, pass rate, token cost
@@ -79,7 +91,7 @@ comments and a pass/fail status, and the full report opens in an internal web ap
 
 ## Not included
 - Full-repository scans, code coverage, duplication metrics
-- Fixing code or pushing commits
+- Fixing code or pushing commits from the server (developers fix locally through MCP)
 - Approving, completing or rejecting PRs
 - GitHub or GitLab
 
@@ -88,6 +100,9 @@ comments and a pass/fail status, and the full report opens in an internal web ap
   required once results are trusted.
 - Anyone who can comment can close a thread, so F22 also lets a PR author waive a finding.
   The report shows who closed it.
+
+- Finding text derives from PR content, which is untrusted. Developers should keep Claude Code's
+  permission prompts on and review the diff before pushing.
 
 ## To verify on the real server
 1. Exact Azure DevOps Server version, and the REST API version it accepts (default setting 7.1)
