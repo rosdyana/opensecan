@@ -5,6 +5,7 @@
 }
 <h1>Repositories</h1>
 <p>Only enabled repositories are scanned. Repositories come from Azure DevOps and start disabled.</p>
+<p class="notice">Every user with the Viewer role can read the reports, including code lines, of all scanned repositories, whatever their Azure DevOps permissions are.</p>
 <form method="post" asp-page-handler="Refresh">
   <button type="submit">Refresh list from Azure DevOps</button>
 </form>

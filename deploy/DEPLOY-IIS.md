@@ -26,7 +26,7 @@ On any machine with the .NET 10 SDK (restore uses the committed lock files):
 
 ```powershell
 dotnet restore PrScan.slnx --locked-mode
-dotnet publish src/PrScan -c Release -r win-x64 --self-contained false -o publish
+dotnet publish src/PrScan -c Release -r win-x64 --self-contained false -p:RestoreLockedMode=true -o publish
 ```
 
 Copy the `publish` folder and the `deploy` folder to the server. In an elevated **Windows PowerShell 5.1**:
@@ -44,7 +44,7 @@ What it does (every step prints `[ok]`, `[skip]`, `[do]` or `[warn]`, and can be
 | Checks | IIS module, Hosting Bundle, .NET 10 runtime, Git 2.31+, Application Initialization, package contents, site |
 | Pool `PrScan` | No managed code, identity `IIS AppPool\PrScan` (or `-PoolIdentity CORP\svc-prscan$` for a gMSA), **start mode AlwaysRunning**, **idle time-out 0**, timed recycle off |
 | Application | `/prscan` under the site, **preload enabled**, `/healthz` as the warm-up page |
-| Backup | Stops the pool, copies `prscan.db`, `-wal` and `-shm` to `<DataDir>\backups\prscan-<time>` and checks the copy. Keeps the last 10 (`-KeepBackups`) |
+| Backup | Stops the pool, copies `prscan.db`, `-wal` and `-shm` to `<DataDir>\backups\prscan-<time>` and checks the copy, and keeps the previous application files in `<DataDir>\backups\app-<time>`. Keeps the last 10 of each (`-KeepBackups`) |
 | Files | Mirrors the publish folder into `AppDir`. `appsettings.Production.json` is never overwritten or deleted |
 | Settings | Creates `appsettings.Production.json` from `appsettings.Production.example.json` only when missing. Secrets and the Entra ids are empty or `FILL-IN` in it, so the app refuses to start until you fill them in (the host names are placeholders too: replace them as well) |
 | Permissions | Data folder: Administrators, SYSTEM and the pool identity (modify), nobody else. App folder: pool identity read and run. Settings file: pool identity read only |
@@ -55,8 +55,15 @@ Why AlwaysRunning, idle 0 and preload: the scan worker is a background service i
 pool, queued scans and polling stop with it.
 
 An update is the same command with a new publish folder. Scans that were running are retried once after the restart.
-To roll back: stop the pool, copy the files from `backups\prscan-<time>` back over `prscan.db*` in the data folder,
-deploy the old package, start the pool.
+To roll back: stop the pool, copy `<DataDir>\backups\prscan-<time>\*` (the database files) back into the data folder, copy
+`<DataDir>\backups\app-<time>` (the previous application files, without the settings file) over `AppDir`
+(`robocopy <DataDir>\backups\app-<time> <AppDir> /E`), then start the pool. If the script fails after it stopped the pool, it
+starts the pool again when the application files are complete; if the file copy itself failed halfway, it leaves the pool stopped
+and prints this rollback.
+
+The script refuses to run when `AppDir` is not a PrScan folder (not empty and without `PrScan.dll`), is a drive root, is the site's own
+physical path, or overlaps `DataDir` or the package folder, because it mirrors the package into `AppDir` and deletes anything else there.
+It prunes only the backup folders it made itself (`prscan-<time>`, `app-<time>`).
 
 ## 2. Entra ID app registration (single tenant)
 
@@ -76,6 +83,8 @@ deploy the old package, start the pool.
 | Viewer | See scans and reports |
 | Reviewer | Everything a Viewer can, plus re-scan |
 | Admin | Everything, plus repository settings, health page and audit log |
+
+**Every user with the Viewer role can read the reports, including code lines, of ALL scanned repositories, whatever their Azure DevOps permissions are.** Only give the role to people who may see all of that code, and only enable repositories whose code they may see.
 
 Role changes in Entra apply at the user's next sign-in. A session lasts at most 8 hours.
 

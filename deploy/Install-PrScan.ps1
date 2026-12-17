@@ -52,9 +52,24 @@ function Write-Change([string]$text) { Write-Host "[do]   $text" -ForegroundColo
 
 $appName = $AppPath.Trim('/')
 if ($appName.Length -eq 0 -or $appName.Contains('/')) { throw "AppPath must be one segment such as /prscan (got '$AppPath')." }
-if ($PackagePath -eq $AppDir -or $DataDir.StartsWith($AppDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw 'DataDir must not be inside AppDir, and PackagePath must not be AppDir.'
+
+# Full paths without a trailing separator, so relative paths, "..", forward slashes and trailing slashes cannot hide an overlap.
+function Resolve-FullPath([string]$Path) {
+    $full = [System.IO.Path]::GetFullPath($Path)
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ($full.TrimEnd('\', '/') -eq $root.TrimEnd('\', '/')) { return $root }   # a drive root keeps its separator
+    return $full.TrimEnd('\', '/')
 }
+# True when Child is the same folder as Parent or inside it. Compared with a trailing separator, so D:\apps\prscan-data is not inside D:\apps\prscan.
+function Test-SameOrInside([string]$Child, [string]$Parent) {
+    $c = $Child.TrimEnd('\') + '\'
+    $p = $Parent.TrimEnd('\') + '\'
+    return $c.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+$PackagePath = Resolve-FullPath $PackagePath
+$AppDir = Resolve-FullPath $AppDir
+$DataDir = Resolve-FullPath $DataDir
 
 # ---------------------------------------------------------------- 1. Prerequisites (read only, always run)
 Write-Step 'Prerequisites'
@@ -100,8 +115,31 @@ if (-not (Test-Path (Join-Path $PackagePath 'PrScan.dll'))) { Write-Fail "Packag
 elseif (-not (Test-Path (Join-Path $PackagePath 'web.config'))) { Write-Fail "PackagePath '$PackagePath' has no web.config. Publish with the win-x64 runtime identifier." }
 else { Write-Ok "Package found in $PackagePath" }
 
+# Folder overlaps: robocopy /MIR deletes whatever is in AppDir that is not in the package.
+if ($AppDir -eq [System.IO.Path]::GetPathRoot($AppDir)) { Write-Fail "AppDir '$AppDir' is a drive root. Use a folder of its own." }
+if ($DataDir -eq [System.IO.Path]::GetPathRoot($DataDir)) { Write-Fail "DataDir '$DataDir' is a drive root. Use a folder of its own." }
+if (Test-SameOrInside $DataDir $AppDir) { Write-Fail "DataDir '$DataDir' is the same as, or inside, AppDir '$AppDir'. An update would delete the data." }
+if (Test-SameOrInside $AppDir $DataDir) { Write-Fail "AppDir '$AppDir' is the same as, or inside, DataDir '$DataDir'." }
+if (Test-SameOrInside $PackagePath $AppDir) { Write-Fail "PackagePath '$PackagePath' is the same as, or inside, AppDir '$AppDir'." }
+if (Test-SameOrInside $AppDir $PackagePath) { Write-Fail "AppDir '$AppDir' is the same as, or inside, PackagePath '$PackagePath'." }
+if ((Test-Path $AppDir) -and -not (Test-Path (Join-Path $AppDir 'PrScan.dll'))) {
+    $existing = @(Get-ChildItem -Path $AppDir -Force -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) { Write-Fail "AppDir '$AppDir' is not empty and holds no PrScan.dll, so it is not a PrScan folder. The update would delete its contents. Use an empty or new folder." }
+}
+
 if ($problems.Count -eq 0 -and (Get-Module WebAdministration)) {
-    if (Test-Path "IIS:\Sites\$SiteName") { Write-Ok "Site '$SiteName' exists" }
+    if (Test-Path "IIS:\Sites\$SiteName") {
+        Write-Ok "Site '$SiteName' exists"
+        $sitePath = Get-ItemProperty "IIS:\Sites\$SiteName" -Name physicalPath
+        if ($null -ne $sitePath -and $null -ne $sitePath.PSObject.Properties['Value']) { $sitePath = $sitePath.Value }
+        $sitePath = [System.Environment]::ExpandEnvironmentVariables([string]$sitePath)
+        if (-not [string]::IsNullOrWhiteSpace($sitePath)) {
+            $sitePath = Resolve-FullPath $sitePath
+            if (($AppDir -eq $sitePath) -or (Test-SameOrInside $sitePath $AppDir)) {
+                Write-Fail "AppDir '$AppDir' is, or contains, the physical path of the IIS site '$SiteName' ($sitePath). An update would delete the site's own files. Use a separate folder."
+            }
+        }
+    }
     else { Write-Fail "IIS site '$SiteName' does not exist. Create it with its HTTPS binding first, or pass -SiteName." }
 }
 
@@ -182,9 +220,15 @@ if ($poolExists) {
 }
 
 # ---------------------------------------------------------------- 4. Stop, back up, copy
+# From here on the pool may be stopped. If anything fails, the catch block below says what state things are in and starts the
+# pool again only when the application files are complete.
+$mirrorState = 'not started'   # not started, running, done
+$stoppedByUs = $false
+$backupRoot = Join-Path $DataDir 'backups'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+try {
 Write-Step 'Update'
 $dbFile = Join-Path $DataDir 'prscan.db'
-$stoppedByUs = $false
 if ($poolExists -and (Get-WebAppPoolState -Name $AppPoolName).Value -eq 'Started') {
     Write-Change "stop pool $AppPoolName (scans in progress are retried once when it starts again)"
     if ($PSCmdlet.ShouldProcess($AppPoolName, 'stop application pool')) {
@@ -196,8 +240,7 @@ if ($poolExists -and (Get-WebAppPoolState -Name $AppPoolName).Value -eq 'Started
 }
 
 if (Test-Path $dbFile) {
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $backup = Join-Path (Join-Path $DataDir 'backups') "prscan-$stamp"
+    $backup = Join-Path $backupRoot "prscan-$stamp"
     Write-Change "back up the database to $backup"
     if ($PSCmdlet.ShouldProcess($dbFile, "copy database files to $backup")) {
         New-Item -ItemType Directory -Path $backup | Out-Null
@@ -212,17 +255,33 @@ if (Test-Path $dbFile) {
             }
         }
         Write-Ok "database backed up to $backup"
-        $old = Get-ChildItem (Join-Path $DataDir 'backups') -Directory | Sort-Object Name -Descending | Select-Object -Skip $KeepBackups
+        # Prune only folders this script made (name pattern), never anything else that lives in the backups folder.
+        $old = @(Get-ChildItem $backupRoot -Directory | Where-Object { $_.Name -match '^prscan-\d{8}-\d{6}$' } | Sort-Object Name -Descending | Select-Object -Skip $KeepBackups)
         foreach ($o in $old) { Remove-Item $o.FullName -Recurse -Force }
     }
 } else { Write-Skip 'no database yet (first install): nothing to back up' }
 
+# One copy of the previous application files (without the settings file) for a rollback.
+if (Test-Path (Join-Path $AppDir 'PrScan.dll')) {
+    $appBackup = Join-Path $backupRoot "app-$stamp"
+    Write-Change "keep a copy of the current application files in $appBackup"
+    if ($PSCmdlet.ShouldProcess($AppDir, "copy current files to $appBackup")) {
+        & robocopy.exe $AppDir $appBackup /E /XF appsettings.Production.json /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Copying the current application files failed (robocopy exit $LASTEXITCODE). Nothing was changed." }
+        $global:LASTEXITCODE = 0
+        $oldApps = @(Get-ChildItem $backupRoot -Directory | Where-Object { $_.Name -match '^app-\d{8}-\d{6}$' } | Sort-Object Name -Descending | Select-Object -Skip $KeepBackups)
+        foreach ($o in $oldApps) { Remove-Item $o.FullName -Recurse -Force }
+    }
+}
+
 # robocopy exit codes below 8 mean success. /MIR removes files that are no longer in the package, but the settings file is excluded.
 Write-Change "copy $PackagePath -> $AppDir (appsettings.Production.json is kept)"
 if ($PSCmdlet.ShouldProcess($AppDir, "mirror files from $PackagePath")) {
+    $mirrorState = 'running'
     & robocopy.exe $PackagePath $AppDir /MIR /XF appsettings.Production.json /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)" }
     $global:LASTEXITCODE = 0
+    $mirrorState = 'done'
     Write-Ok 'files copied'
 }
 
@@ -244,27 +303,29 @@ elseif (Test-Path $example) {
 Write-Step 'web.config'
 $webConfig = Join-Path $AppDir 'web.config'
 if (Test-Path $webConfig) {
+    # dotnet publish writes <configuration><location path="." inheritInChildApplications="false"><system.webServer>...
+    # so the aspNetCore element is found wherever it sits, and its parent is used. The <location> wrapper is kept as it is.
     [xml]$xml = Get-Content $webConfig -Raw
+    $aspNet = $xml.SelectSingleNode('//aspNetCore')
+    if ($null -eq $aspNet) { throw "web.config has no aspNetCore element. Publish with the Web SDK (dotnet publish src/PrScan)." }
+    $sw = $aspNet.ParentNode
     $changed = $false
-    $sw = $xml.configuration.'system.webServer'
-    $aspNet = $sw.SelectSingleNode('aspNetCore')
-    if ($null -ne $aspNet) {
-        $logFile = (Join-Path (Join-Path $DataDir 'logs') 'stdout')
-        if ($aspNet.GetAttribute('stdoutLogEnabled') -ne 'true') { $aspNet.SetAttribute('stdoutLogEnabled', 'true'); $changed = $true }
-        if ($aspNet.GetAttribute('stdoutLogFile') -ne $logFile) { $aspNet.SetAttribute('stdoutLogFile', $logFile); $changed = $true }
-        if ($null -eq $aspNet.SelectSingleNode('environmentVariables')) {
-            $ev = $xml.CreateElement('environmentVariables')
-            $v = $xml.CreateElement('environmentVariable')
-            $v.SetAttribute('name', 'ASPNETCORE_ENVIRONMENT'); $v.SetAttribute('value', 'Production')
-            $ev.AppendChild($v) | Out-Null; $aspNet.AppendChild($ev) | Out-Null; $changed = $true
-        }
+    $logFile = Join-Path (Join-Path $DataDir 'logs') 'stdout'
+    if ($aspNet.GetAttribute('stdoutLogEnabled') -ne 'true') { $aspNet.SetAttribute('stdoutLogEnabled', 'true'); $changed = $true }
+    if ($aspNet.GetAttribute('stdoutLogFile') -ne $logFile) { $aspNet.SetAttribute('stdoutLogFile', $logFile); $changed = $true }
+    if ($null -eq $aspNet.SelectSingleNode('environmentVariables')) {
+        $ev = $xml.CreateElement('environmentVariables')
+        $v = $xml.CreateElement('environmentVariable')
+        $v.SetAttribute('name', 'ASPNETCORE_ENVIRONMENT'); $v.SetAttribute('value', 'Production')
+        $ev.AppendChild($v) | Out-Null; $aspNet.AppendChild($ev) | Out-Null; $changed = $true
     }
-    if ($null -eq $sw.SelectSingleNode('applicationInitialization')) {
+    # The section only exists when the Application Initialization module is installed; without it IIS answers 500.19.
+    if ($appInit -and $null -eq $sw.SelectSingleNode('applicationInitialization')) {
         $ai = $xml.CreateElement('applicationInitialization')
         $ai.SetAttribute('doAppInitAfterRestart', 'true')
         $add = $xml.CreateElement('add'); $add.SetAttribute('initializationPage', '/healthz')
         $ai.AppendChild($add) | Out-Null; $sw.AppendChild($ai) | Out-Null; $changed = $true
-    }
+    } elseif (-not $appInit) { Write-Skip 'Application Initialization is not installed: warm-up section not added' }
     if ($changed) {
         Write-Change 'web.config: stdout log in the data folder, ASPNETCORE_ENVIRONMENT=Production, warm-up page /healthz'
         if ($PSCmdlet.ShouldProcess($webConfig, 'update web.config')) { $xml.Save($webConfig) }
@@ -320,6 +381,20 @@ if (-not $WhatIfPreference) {
     }
     if ($ok) { Write-Ok "$SmokeUrl answers ok" }
     else { Write-Warn "No answer from $SmokeUrl. If the secrets or Entra ids are still empty the app stops at startup on purpose. Read $DataDir\logs\stdout_*.log and the Windows Application event log." }
+}
+
+} catch {
+    Write-Fail "Stopped: $($_.Exception.Message)"
+    if ($stoppedByUs) {
+        if ($mirrorState -eq 'running') {
+            Write-Host 'The application files may be incomplete, so the pool was NOT started. Roll back (DEPLOY-IIS.md): copy the newest' -ForegroundColor Red
+            Write-Host "  $backupRoot\app-<time> over $AppDir, then start the pool $AppPoolName." -ForegroundColor Red
+        } else {
+            Write-Host "Starting pool $AppPoolName again (the application files are complete)." -ForegroundColor Yellow
+            try { Start-WebAppPool -Name $AppPoolName } catch { Write-Host "Could not start the pool: $($_.Exception.Message)" -ForegroundColor Red }
+        }
+    }
+    exit 1
 }
 
 Write-Step 'Next steps'
