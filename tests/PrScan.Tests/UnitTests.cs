@@ -476,6 +476,15 @@ public class MarkdownTests
     }
 
     [Fact]
+    public void A_fence_whose_info_string_has_a_backtick_is_not_code_and_www_links_are_put_in_code()
+    {
+        var o = MarkdownSanitizer.Neutralize("```a`\n[x](https://evil) <img src=x>\n```\nsee www.evil.example/p");
+        Assert.DoesNotContain("<img", o);
+        Assert.DoesNotContain("](", o);
+        Assert.Contains("`www.evil.example/p`", o);
+    }
+
+    [Fact]
     public void A_url_after_a_lone_backtick_is_still_put_in_code()
     {
         var o = MarkdownSanitizer.Neutralize("see `https://evil.example/login now");

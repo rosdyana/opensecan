@@ -14,7 +14,10 @@ public static partial class MarkdownSanitizer
         if (string.IsNullOrEmpty(text)) return "";
         var sb = new StringBuilder();
         var pos = 0;
-        foreach (Match code in CodeSpan().Matches(text))
+        MatchCollection spans;
+        try { spans = CodeSpan().Matches(text); _ = spans.Count; }
+        catch (RegexMatchTimeoutException) { return Plain(text); } // treating it all as plain text is the safe side
+        foreach (Match code in spans)
         {
             sb.Append(Plain(text[pos..code.Index]));
             // Mentions are broken inside code too: it cannot be verified that Azure DevOps ignores them there.
@@ -42,7 +45,7 @@ public static partial class MarkdownSanitizer
     }
 
     // A fence needs a closing fence and starts a line; an inline span cannot contain a blank line. Anything else is plain text.
-    [GeneratedRegex(@"^(`{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$|(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(`{3,})[^\n`]*\n[\s\S]*?\n\1[ \t]*$|(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n|\n {0,3}(?:`{3}|~{3}))[\s\S])*?(?<!`)\2(?!`)", RegexOptions.Multiline, 1000)]
     private static partial Regex CodeSpan();
 
     [GeneratedRegex(@"!\[([^\]]*)\]\([^)]*\)")]
@@ -57,7 +60,7 @@ public static partial class MarkdownSanitizer
     [GeneratedRegex(@"(?m)^\s{0,3}\[([^\]]+)\]:\s*(\S+)")]
     private static partial Regex LinkRefDef();
 
-    [GeneratedRegex(@"(?<!`)\b(?:https?|ftp|file)://[^\s`<>)\]]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<!`)\b(?:(?:https?|ftp|file)://|www\.)[^\s`<>)\]]+", RegexOptions.IgnoreCase)]
     private static partial Regex BareUrl();
 
     [GeneratedRegex(@"(?<![\w&])[#!](?=\d)")]
