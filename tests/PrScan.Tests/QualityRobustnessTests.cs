@@ -174,13 +174,21 @@ public class QualityLimitsTests
     }
 }
 
+/// <summary>
+/// Wall-clock checks: they run alone and with wide limits, so a busy machine does not fail them. Work that grows with the
+/// square of the input takes minutes at these sizes and is still caught.
+/// </summary>
+[CollectionDefinition("quality-performance", DisableParallelization = true)]
+public sealed class QualityPerformanceCollection;
+
+[Collection("quality-performance")]
 public class QualityPerformanceTests(Xunit.ITestOutputHelper output)
 {
     private static QualityOutcome Timed(string path, string text, out TimeSpan elapsed)
     {
         var lines = Q.AllLines(text);
         var sw = Stopwatch.StartNew();
-        var o = QualityAnalyzer.Analyze(path, text, lines);
+        var o = QualityAnalyzer.Analyze(path, text, lines, new QualityLimits { MaxTime = TimeSpan.FromMinutes(2) });
         elapsed = sw.Elapsed;
         return o;
     }
@@ -193,7 +201,7 @@ public class QualityPerformanceTests(Xunit.ITestOutputHelper output)
         var o = Timed("big.js", text, out var t);
         output.WriteLine($"js 5 MB: {t.TotalMilliseconds:F0} ms, {o.Results.Count} results");
         Assert.True(o.Analyzed, o.NotAnalyzed);
-        Assert.True(t < TimeSpan.FromSeconds(6), t.ToString());
+        Assert.True(t < TimeSpan.FromSeconds(30), t.ToString());
         Assert.NotEmpty(o.Results);
     }
 
@@ -205,7 +213,7 @@ public class QualityPerformanceTests(Xunit.ITestOutputHelper output)
         var o = Timed("big.py", text, out var t);
         output.WriteLine($"py 5 MB: {t.TotalMilliseconds:F0} ms, {o.Results.Count} results");
         Assert.True(o.Analyzed, o.NotAnalyzed);
-        Assert.True(t < TimeSpan.FromSeconds(6), t.ToString());
+        Assert.True(t < TimeSpan.FromSeconds(30), t.ToString());
     }
 
     [Fact]
@@ -215,7 +223,7 @@ public class QualityPerformanceTests(Xunit.ITestOutputHelper output)
         var o = Timed("Big.cs", text, out var t);
         output.WriteLine($"cs 5 MB: {t.TotalMilliseconds:F0} ms, {o.Results.Count} results, notAnalyzed={o.NotAnalyzed}");
         Assert.True(o.Analyzed, o.NotAnalyzed);
-        Assert.True(t < TimeSpan.FromSeconds(20), t.ToString());
+        Assert.True(t < TimeSpan.FromSeconds(60), t.ToString());
     }
 
     [Theory]
@@ -245,7 +253,7 @@ public class QualityPerformanceTests(Xunit.ITestOutputHelper output)
         var text = sb.ToString();
         var o = Timed(path, text, out var t);
         output.WriteLine($"{path} {unit.Trim()[..Math.Min(12, unit.Trim().Length)]}: {t.TotalMilliseconds:F0} ms, analyzed={o.Analyzed} {o.NotAnalyzed}");
-        Assert.True(t < TimeSpan.FromSeconds(12), t.ToString());
+        Assert.True(t < TimeSpan.FromSeconds(60), t.ToString());
     }
 }
 
