@@ -49,6 +49,10 @@ public static class Prompts
           severity medium or low. For duplication, search the repository first and set duplicate_of to the file and
           line of the existing helper; if you cannot name a real helper in another place, do not report duplication.
           Never speculate about who or what wrote the code. For every other finding duplicate_of is null.
+        - Also describe this part for the reader of the pull request: what_changed is 2 to 5 short bullets about what
+          the change does (each names the changed file it is mostly about), risky_areas is 0 to 5 entries with a changed
+          file and why a mistake there would be costly or hard to notice. Describe what the code does, not who wrote it.
+          Do not repeat your findings in the summary.
         - When you are done, call submit_review exactly once. Use empty arrays when there is nothing to report.
         """;
 

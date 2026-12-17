@@ -28,9 +28,14 @@ public static class ReviewTools
         [.. Research, new(SubmitChecksName, "Submit your verdict for every earlier finding. Call this exactly once, when you are done.", CheckSchema, Strict: true)];
 
     private const string SubmitSchema = """
-    {"type":"object","additionalProperties":false,"required":["summary","findings"],
+    {"type":"object","additionalProperties":false,"required":["what_changed","risky_areas","findings"],
      "properties":{
-       "summary":{"type":"string","description":"Two to five sentences about this part of the change."},
+       "what_changed":{"type":"array","description":"Two to five short bullets about what this part of the change does, at most 300 characters each. Each names the changed file it is mostly about.",
+         "items":{"type":"object","additionalProperties":false,"required":["file","text"],
+           "properties":{"file":{"type":"string","description":"Repository-relative path of a changed file in this part"},"text":{"type":"string"}}}},
+       "risky_areas":{"type":"array","description":"Zero to five places where a mistake would be costly or hard to notice: the file and why, at most 300 characters. Empty when nothing stands out.",
+         "items":{"type":"object","additionalProperties":false,"required":["file","why"],
+           "properties":{"file":{"type":"string","description":"Repository-relative path of a changed file in this part"},"why":{"type":"string"}}}},
        "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
          "required":["severity","category","file","line","title","explanation","suggestion","known_id","duplicate_of"],
          "properties":{

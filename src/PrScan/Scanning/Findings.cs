@@ -34,5 +34,5 @@ public sealed record BuiltInNote(string File, int Line, string Severity, string 
 public sealed record EarlierFinding(long Id, string File, int Line, string Severity, string Title, bool Waived);
 
 public sealed record ReviewResult(
-    string Summary, IReadOnlyList<RawFinding> Findings,
+    IReadOnlyList<SummaryEntry> Changes, IReadOnlyList<SummaryEntry> Risks, IReadOnlyList<RawFinding> Findings,
     IReadOnlyList<Skipped> Skipped);

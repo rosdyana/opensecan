@@ -124,7 +124,7 @@ public class ValidatorTests
     [Fact]
     public void Accepts_a_valid_submission()
     {
-        var (ok, errors) = V($$"""{"summary":"s","findings":[{{Good}}]}""");
+        var (ok, errors) = V($$"""{"what_changed":[],"risky_areas":[],"findings":[{{Good}}]}""");
         Assert.Empty(errors);
         Assert.Single(ok!.Findings);
     }
@@ -138,7 +138,7 @@ public class ValidatorTests
     [InlineData("""{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":null,"extra":1}""")]
     public void Rejects_malformed_findings(string finding)
     {
-        var (ok, errors) = V($$"""{"summary":"s","findings":[{{finding}}]}""");
+        var (ok, errors) = V($$"""{"what_changed":[],"risky_areas":[],"findings":[{{finding}}]}""");
         Assert.Null(ok);
         Assert.NotEmpty(errors);
     }
@@ -147,15 +147,15 @@ public class ValidatorTests
     public void Enforces_length_limits_and_known_ids()
     {
         var longTitle = new string('t', 121);
-        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"{{longTitle}}","explanation":"e","suggestion":null,"known_id":null}]}""").Errors);
+        Assert.NotEmpty(V($$"""{"what_changed":[],"risky_areas":[],"findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"{{longTitle}}","explanation":"e","suggestion":null,"known_id":null}]}""").Errors);
         var longBody = new string('b', 4001);
-        Assert.NotEmpty(V($$"""{"summary":"s","findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"t","explanation":"{{longBody}}","suggestion":null,"known_id":null}]}""").Errors);
-        Assert.NotEmpty(V("""{"summary":"s"}""").Errors);
-        Assert.NotEmpty(V("""{"summary":"s","findings":[],"previous":[]}""").Errors); // the old field is gone
+        Assert.NotEmpty(V($$"""{"what_changed":[],"risky_areas":[],"findings":[{"severity":"low","category":"bug","file":"a","line":1,"title":"t","explanation":"{{longBody}}","suggestion":null,"known_id":null}]}""").Errors);
+        Assert.NotEmpty(V("""{"what_changed":[],"risky_areas":[]}""").Errors);
+        Assert.NotEmpty(V("""{"what_changed":[],"risky_areas":[],"findings":[],"previous":[]}""").Errors); // the old field is gone
     }
 
     private static string WithKnown(string id, string file = "a.cs") =>
-        $$"""{"summary":"s","findings":[{"severity":"high","category":"bug","file":"{{file}}","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":{{id}}}]}""";
+        $$"""{"what_changed":[],"risky_areas":[],"findings":[{"severity":"high","category":"bug","file":"{{file}}","line":3,"title":"t","explanation":"e","suggestion":null,"known_id":{{id}}}]}""";
 
     [Fact]
     public void Known_id_must_be_listed_in_the_part_and_belong_to_the_same_file()
@@ -168,7 +168,7 @@ public class ValidatorTests
         Assert.NotEmpty(V(WithKnown("7", "b.cs"), (7, "a.cs")).Errors);     // an id of another file
         Assert.NotEmpty(V(WithKnown("7")).Errors);                           // nothing was listed
         Assert.NotEmpty(V(WithKnown("\"7\""), (7, "a.cs")).Errors);        // not an integer
-        Assert.NotEmpty(V("""{"summary":"s","findings":[{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}]}""").Errors); // required
+        Assert.NotEmpty(V("""{"what_changed":[],"risky_areas":[],"findings":[{"severity":"high","category":"bug","file":"a.cs","line":3,"title":"t","explanation":"e","suggestion":null}]}""").Errors); // required
     }
 
     [Fact]

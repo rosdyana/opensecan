@@ -3,12 +3,15 @@ using System.Text.RegularExpressions;
 
 namespace PrScan.Scanning;
 
-public sealed record Submission(string Summary, List<RawFinding> Findings);
+/// <summary>One line of the PR summary: a change or a risky area, tied to a file of the pull request.</summary>
+public sealed record SummaryEntry(string File, string Text);
+
+public sealed record Submission(IReadOnlyList<SummaryEntry> Changes, IReadOnlyList<SummaryEntry> Risks, List<RawFinding> Findings);
 
 /// <summary>Strict check of submit_review input. Errors are returned to the model, which may correct them twice.</summary>
 public static partial class SubmissionValidator
 {
-    public const int MaxTitle = 120, MaxBody = 4000, MaxSummary = 8000, MaxFindings = 200;
+    public const int MaxTitle = 120, MaxBody = 4000, MaxFindings = 200, MaxSummaryText = 300, MaxChangesPerPart = 5, MaxRisksPerPart = 5;
 
     /// <summary>Quality findings are never worse than medium: they are advice, and a wrong one must not block a PR.</summary>
     public const string MaxQualitySeverity = "medium";
@@ -17,19 +20,16 @@ public static partial class SubmissionValidator
     [GeneratedRegex(@"\b(?:ai|llm|chatgpt|gpt|copilot)[- ]?(?:generated|written|authored)|(?:generated|written|authored) (?:by|with) (?:an? )?(?:ai|llm|chatgpt|gpt|copilot)", RegexOptions.IgnoreCase)]
     private static partial Regex AuthorGuess();
 
-    public static (Submission? Ok, List<string> Errors) Validate(JsonElement input, IReadOnlyDictionary<long, string> known)
+    // known: earlier findings listed in this part (id to file). partFiles: a risky area outside them is dropped; a change that names
+    // another file is attributed to the first one.
+    public static (Submission? Ok, List<string> Errors) Validate(JsonElement input, IReadOnlyDictionary<long, string> known, IReadOnlyList<string>? partFiles = null)
     {
         List<string> errors = [];
         if (input.ValueKind != JsonValueKind.Object) return (null, ["input must be a JSON object"]);
-        CheckKeys(input, ["summary", "findings"], "input", errors);
+        CheckKeys(input, ["what_changed", "risky_areas", "findings"], "input", errors);
 
-        var summary = "";
-        if (!input.TryGetProperty("summary", out var s) || s.ValueKind != JsonValueKind.String) errors.Add("summary must be a string");
-        else
-        {
-            summary = s.GetString()!;
-            if (summary.Length > MaxSummary) errors.Add($"summary is longer than {MaxSummary} characters");
-        }
+        var changes = SummaryList(input, "what_changed", "text", MaxChangesPerPart, partFiles, dropUnknownFile: false, errors);
+        var risks = SummaryList(input, "risky_areas", "why", MaxRisksPerPart, partFiles, dropUnknownFile: true, errors);
 
         List<RawFinding> findings = [];
         if (!input.TryGetProperty("findings", out var fa) || fa.ValueKind != JsonValueKind.Array) errors.Add("findings must be an array");
@@ -74,7 +74,34 @@ public static partial class SubmissionValidator
             }
         }
 
-        return errors.Count == 0 ? (new Submission(summary, findings), errors) : (null, errors);
+        return errors.Count == 0 ? (new Submission(changes, risks, findings), errors) : (null, errors);
+    }
+
+    /// <summary>
+    /// Reads what_changed or risky_areas. Too many entries are cut, not rejected: a retry would only cost tokens. An entry whose file is
+    /// not in the part is dropped (risky areas) or attributed to the part's first file (changes), so a wrong path never fails a scan.
+    /// </summary>
+    private static List<SummaryEntry> SummaryList(JsonElement input, string name, string textKey, int max, IReadOnlyList<string>? partFiles, bool dropUnknownFile, List<string> errors)
+    {
+        List<SummaryEntry> result = [];
+        if (!input.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array) { errors.Add($"{name} must be an array"); return result; }
+        var i = 0;
+        foreach (var e in arr.EnumerateArray())
+        {
+            var at = $"{name}[{i++}]";
+            if (e.ValueKind != JsonValueKind.Object) { errors.Add($"{at} must be an object"); continue; }
+            CheckKeys(e, ["file", textKey], at, errors);
+            var file = Text(e, "file", 1024, at, errors, required: true)?.Trim().TrimStart('/');
+            var text = Text(e, textKey, MaxSummaryText, at, errors, required: true)?.Trim();
+            if (file is null || text is null || result.Count >= max) continue;
+            if (partFiles is not null && !partFiles.Contains(file, StringComparer.Ordinal))
+            {
+                if (dropUnknownFile || partFiles.Count == 0) continue;
+                file = partFiles[0];
+            }
+            result.Add(new SummaryEntry(file, text));
+        }
+        return result;
     }
 
     /// <summary>A missing duplicate_of counts as null. Whether the named place exists is checked later, against the commit.</summary>

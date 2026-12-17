@@ -103,6 +103,16 @@ CREATE TABLE scan_files (
   PRIMARY KEY (scan_id, path)
 );
 
+-- The PR summary as entries per file, so an incremental scan keeps those of files it did not review again.
+CREATE TABLE summary_items (
+  scan_id INTEGER NOT NULL,
+  ord INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  file TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (scan_id, ord)
+);
+
 CREATE TABLE skipped_files (
   scan_id INTEGER NOT NULL,
   path TEXT NOT NULL,

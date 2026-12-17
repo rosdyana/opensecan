@@ -166,7 +166,7 @@ public sealed class ScanProcessor(
             .Select(b => new BuiltInNote(b.Finding.File, b.Finding.Line, b.Finding.Severity, b.Finding.Title)).ToList();
 
         var budget = new ScanBudget(O.Scan);
-        ReviewResult review = new("", [], []);
+        ReviewResult review = new([], [], [], []);
         Dictionary<long, CheckVerdict> verdicts = [];
         HashSet<long> changedSince = [];
         HashSet<string> skippedNow = new(StringComparer.Ordinal);
@@ -220,10 +220,12 @@ public sealed class ScanProcessor(
         var outcomes = changes.Select(c => new ScanFile(c.Path, c.BaseBlob, c.SourceBlob,
             !aiOn || skippedNow.Contains(c.Path) ? FileOutcome.Skipped : plan.Carried.Contains(c) ? FileOutcome.Carried : FileOutcome.Reviewed)).ToList();
         string note, summary;
+        List<SummaryItem>? summaryItems = null;
         if (aiOn)
         {
             note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
-            summary = review.Summary.Length > 0 ? review.Summary
+            summaryItems = await BuildSummaryItemsAsync(scan, plan, review, outcomes, ct);
+            summary = PrSummary.Render(summaryItems) is { Length: > 0 } text ? text
                 : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";
         }
         else
@@ -235,7 +237,7 @@ public sealed class ScanProcessor(
         }
         List<SkippedFile> skippedList = [.. review.Skipped.Select(s => new SkippedFile(s.Path, s.Reason)), .. builtIn.Skipped.Select(s => new SkippedFile(s.Path, s.Reason))];
         var saved = await scans.SaveResultAsync(scan.Id, gate, summary, gate, budget.InputTokens, budget.OutputTokens, budget.ToolCalls,
-            rows, skippedList, new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes), ct);
+            rows, skippedList, new ScanStore.ReviewRecord(fetched.MergeBase, configHash, plan.Kind, note, outcomes, summaryItems), ct);
         if (!saved) return; // superseded while reviewing
 
         var fresh2 = (await scans.GetAsync(scan.Id, ct))!;
@@ -286,6 +288,16 @@ public sealed class ScanProcessor(
             if (changed || e.ThreadStatus is "closed" or "fixed") toCheck.Add(e);
         }
         return (toCheck, changedSince, changedFiles.Order(StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>The summary of the whole PR: entries of files that were not reviewed again come from the earlier scan, the rest from this review.</summary>
+    private async Task<List<SummaryItem>> BuildSummaryItemsAsync(ScanRow scan, ReviewPlan plan, ReviewResult review, IReadOnlyList<ScanFile> outcomes, CancellationToken ct)
+    {
+        IReadOnlyList<SummaryItem> earlier = [];
+        if (plan.Kind == ReviewPlan.Incremental && await scans.PreviousFinishedAsync(scan.RepoId, scan.PrId, scan.Id, ct) is { } prev)
+            earlier = await scans.SummaryItemsAsync(prev.Id, ct);
+        var carried = outcomes.Where(o => o.Outcome == FileOutcome.Carried).Select(o => o.Path).ToHashSet(StringComparer.Ordinal);
+        return PrSummary.Combine(earlier, carried, review);
     }
 
     /// <summary>Re-posts results that were saved but never fully published (restart recovery). No AI is called.</summary>

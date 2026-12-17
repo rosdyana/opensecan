@@ -256,8 +256,17 @@ public sealed record LlmReply(int Status, string Body, int DelayMs = 0)
     public static LlmReply Raw(object o, int delayMs = 0) => new(200, JsonSerializer.Serialize(o), delayMs);
     public static LlmReply Delayed(LlmReply r, int ms) => r with { DelayMs = ms };
 
+    /// <summary>A review answer whose one summary bullet is the given text (its file is not in the PR, so the reviewer attributes it to the part's first file).</summary>
     public static LlmReply Submit(string summary, object[] findings) =>
-        ToolCalls(("submit_review", new { summary, findings }));
+        Submit(summary.Length == 0 ? [] : [("unknown", summary)], [], findings);
+
+    public static LlmReply Submit((string File, string Text)[] changes, (string File, string Why)[] risks, object[] findings) =>
+        ToolCalls(("submit_review", new
+        {
+            what_changed = changes.Select(c => new { file = c.File, text = c.Text }).ToArray(),
+            risky_areas = risks.Select(r => new { file = r.File, why = r.Why }).ToArray(),
+            findings,
+        }));
 
     public static LlmReply Checks(params (long Id, string Verdict, string Reason)[] answers) =>
         ToolCalls(("submit_checks", new { results = answers.Select(a => new { id = a.Id, verdict = a.Verdict, reason = a.Reason }).ToArray() }));
