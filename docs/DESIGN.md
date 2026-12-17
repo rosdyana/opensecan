@@ -44,7 +44,9 @@ One bare repository per repo at `{DataDirectory}/repos/{repoId}.git`. **Never a 
 - Environment: `GIT_TERMINAL_PROMPT=0`, empty credential helper, `GIT_LFS_SKIP_SMUDGE=1`, HOME inside
   DataDirectory, `http.followRedirects=false`, `http.sslBackend=schannel` on Windows, `core.hooksPath` to an
   empty folder, no submodules, no external diff or textconv (`--no-ext-diff --no-textconv`).
-- A per-repo lock serializes fetches.
+- A per-repo lock serializes fetches. Refs of old PRs are removed and `git gc` runs at most weekly.
+- List changed files first, apply skip rules, then diff only the kept files, so a huge lock file cannot make a
+  PR "too large".
 
 ## AI layer (`Ai/`)
 ```csharp
@@ -85,7 +87,7 @@ pathspecs unless a glob was requested. Symlinks are shown as link text, never fo
 6. Validate strictly: severity critical/high/medium/low, category bug/security/performance/maintainability,
    title up to 120 characters, body up to 4000. Invalid: return the errors to the model, twice at most, then error.
 7. Anchor: the file must be changed and the line inside a new-side hunk. Otherwise keep the finding as
-   "not on a changed line" and put it in the summary comment only. It still counts in the gate.
+   "not on a changed line" and give it its own PR-level comment, so people can waive it. It counts in the gate.
 
 Finding: severity, category, file, line, title, explanation, suggestion (nullable).
 `previous[]`: for each earlier open finding, `{id, state: "present"|"fixed"}`.
@@ -93,15 +95,17 @@ Finding: severity, category, file, line, title, explanation, suggestion (nullabl
 ### Matching across scans
 - Fingerprint: SHA-256 of file, category, and the whitespace-normalized anchored line.
 - Match by fingerprint, then by same file and same normalized line.
-- An earlier finding is fixed only when the model says `fixed` **and** the file changed between the two scanned
-  commits, or when the file or line no longer exists in the diff. A finding the model just did not mention
+- `last_seen_commit` is the commit where a finding was last reported or explicitly claimed `present`.
+- An earlier finding is fixed only when the model says `fixed` **and** the file changed since `last_seen_commit`, or
+  when it was anchored and its file or line no longer exists in the diff. An explicit `present` always wins.
+  Unanchored findings need a `fixed` claim and a newer commit. A finding the model just did not mention
   stays open. Missing from `previous[]` means present.
 - Waived findings are given to the model as "do not report again" and any match stays waived.
 
 ## Scan lifecycle (`Scanning/`)
 States: queued, running, succeeded, failed, error, superseded, outdated.
-1. Enqueue from hook, poller or re-scan. Same PR and commit with a queued, running or finished scan is a no-op,
-   except for re-scan. A new commit supersedes queued and running scans of that PR.
+1. Enqueue from hook, poller or re-scan. A scan is identified by PR, source commit and target branch. When the
+   latest scan of the PR already has the same identity it is a no-op, except for re-scan. A new commit supersedes queued and running scans of that PR.
 2. Re-read the PR. Skip when not active, draft (unless enabled) or repo not enabled.
 3. Post `pending`, fetch, review, then re-read the PR. If the source commit changed: outdated, post nothing.
 4. In one transaction save findings and result. Then publish: threads, summary, and the final status **last**.
@@ -126,8 +130,8 @@ repository id and PR id, returns 202. Unknown or disabled repos are ignored.
   `pullRequestThreadContext` with `changeTrackingId` and `iterationContext` (first 1, second latest iteration).
 - Thread properties `PrScan.Fingerprint` and `PrScan.Kind` (`finding`/`summary`), so threads can be found again
   if the database is lost. Only touch threads created by our own identity.
-- `wontFix` and `byDesign` waive. `closed` and `fixed` by a person do not waive: if still present, reactivate
-  once, then leave the thread alone and keep it in the gate.
+- `wontFix` and `byDesign` waive. `closed` and `fixed` by a person do not waive: if a later scan still finds the
+  problem, reactivate once, then leave the thread alone and keep it in the gate. Polling never reactivates.
 - Waived by: best effort from the thread's system comments, else "unknown".
 - Model text is rendered as Markdown with raw HTML, images and `@` mentions neutralized. Links are shown as text.
 
