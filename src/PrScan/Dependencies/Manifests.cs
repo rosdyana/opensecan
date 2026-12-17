@@ -55,22 +55,22 @@ public static class ManifestCatalog
     };
 
     /// <summary>Parses one file. Throws on failure; <see cref="PackageSetBuilder"/> turns every exception into a "not checked" item.</summary>
-    public static ParseResult Parse(ManifestKind kind, Stream s, string path, ParseLimits? limits = null) => kind switch
+    public static ParseResult Parse(ManifestKind kind, Stream s, string path, ParseLimits? limits = null, CancellationToken ct = default) => kind switch
     {
-        ManifestKind.PackageLock => JsonLockParsers.ParsePackageLock(s, path, limits),
-        ManifestKind.NuGetLock => JsonLockParsers.ParseNuGetLock(s, path, limits),
-        ManifestKind.PipfileLock => JsonLockParsers.ParsePipfileLock(s, path, limits),
-        ManifestKind.PackageJson => JsonLockParsers.ParsePackageJson(s, path, limits),
-        ManifestKind.YarnLock => TextLockParsers.ParseYarnLock(s, path, limits),
-        ManifestKind.PnpmLock => TextLockParsers.ParsePnpmLock(s, path, limits),
-        ManifestKind.Requirements => TextLockParsers.ParseRequirements(s, path, limits),
-        ManifestKind.GoMod => TextLockParsers.ParseGoMod(s, path, limits),
-        ManifestKind.GoSum => TextLockParsers.ParseGoSum(s, path, limits),
-        ManifestKind.PoetryLock => TomlLockParsers.ParsePoetryLock(s, path, limits),
-        ManifestKind.UvLock => TomlLockParsers.ParseUvLock(s, path, limits),
-        ManifestKind.MsBuild or ManifestKind.CentralProps => XmlParsers.ParseMsBuild(s, path, limits),
-        ManifestKind.PackagesConfig => XmlParsers.ParsePackagesConfig(s, path, limits),
-        ManifestKind.Pom => XmlParsers.ParsePom(s, path, limits),
+        ManifestKind.PackageLock => JsonLockParsers.ParsePackageLock(s, path, limits, ct),
+        ManifestKind.NuGetLock => JsonLockParsers.ParseNuGetLock(s, path, limits, ct),
+        ManifestKind.PipfileLock => JsonLockParsers.ParsePipfileLock(s, path, limits, ct),
+        ManifestKind.PackageJson => JsonLockParsers.ParsePackageJson(s, path, limits, ct),
+        ManifestKind.YarnLock => TextLockParsers.ParseYarnLock(s, path, limits, ct),
+        ManifestKind.PnpmLock => TextLockParsers.ParsePnpmLock(s, path, limits, ct),
+        ManifestKind.Requirements => TextLockParsers.ParseRequirements(s, path, limits, ct),
+        ManifestKind.GoMod => TextLockParsers.ParseGoMod(s, path, limits, ct),
+        ManifestKind.GoSum => TextLockParsers.ParseGoSum(s, path, limits, ct),
+        ManifestKind.PoetryLock => TomlLockParsers.ParsePoetryLock(s, path, limits, ct),
+        ManifestKind.UvLock => TomlLockParsers.ParseUvLock(s, path, limits, ct),
+        ManifestKind.MsBuild or ManifestKind.CentralProps => XmlParsers.ParseMsBuild(s, path, limits, ct),
+        ManifestKind.PackagesConfig => XmlParsers.ParsePackagesConfig(s, path, limits, ct),
+        ManifestKind.Pom => XmlParsers.ParsePom(s, path, limits, ct),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -92,11 +92,17 @@ public sealed class BlobTooLargeException(long maxBytes) : Exception("file too l
     public long MaxBytes { get; } = maxBytes;
 }
 
+/// <summary>One file in a commit. <see cref="Id"/> is the git object id when the source knows it: equal ids mean equal content. <see cref="Size"/> is the blob size in bytes when known.</summary>
+public sealed record BlobEntry(string Path, string? Id = null, long? Size = null);
+
 /// <summary>Reads file content at one commit as a stream. Implementations must never run a package manager or touch a network.</summary>
 public interface IBlobSource
 {
     /// <summary>Every file path in the commit, with '/' separators.</summary>
     Task<IReadOnlyList<string>> ListFilesAsync(CancellationToken ct);
+
+    /// <summary>Every file with its blob id and size where the source can tell. The default has no ids, so nothing is shared between paths.</summary>
+    async Task<IReadOnlyList<BlobEntry>> ListEntriesAsync(CancellationToken ct) => (await ListFilesAsync(ct)).Select(p => new BlobEntry(p)).ToList();
 
     /// <summary>Content of one file, or null when it does not exist. Throws <see cref="BlobTooLargeException"/> above <paramref name="maxBytes"/>.</summary>
     Task<Stream?> OpenAsync(string path, long maxBytes, CancellationToken ct);
@@ -122,6 +128,29 @@ public sealed class GitBlobSource(GitService git, string repoId, string sha) : I
         if (r.Truncated) throw new GitException("the file listing is too large");
         if (r.ExitCode != 0) throw new GitException("the file listing failed");
         return r.StdoutText.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    public async Task<IReadOnlyList<BlobEntry>> ListEntriesAsync(CancellationToken ct)
+    {
+        CheckSha();
+        var r = await git.RunAsync(["--git-dir", git.RepoPath(repoId), "ls-tree", "-r", "-z", "-l", "--full-tree", sha, "--"], null, TimeSpan.FromMinutes(2), MaxListBytes, null, ct);
+        if (r.Truncated) throw new GitException("the file listing is too large");
+        if (r.ExitCode != 0) throw new GitException("the file listing failed");
+        List<BlobEntry> list = [];
+        foreach (var rec in r.StdoutText.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // "<mode> SP <type> SP <object> SP <size, padded> TAB <path>"
+            var tab = rec.IndexOf('\t');
+            if (tab < 0) throw new GitException("git ls-tree gave unexpected output");
+            var meta = rec[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (meta.Length != 4) throw new GitException("git ls-tree gave unexpected output");
+            var path = rec[(tab + 1)..];
+            if (meta[1] != "blob") { list.Add(new BlobEntry(path)); continue; } // for example a submodule: no content to share
+            if (!PathRules.IsSha(meta[2]) || !long.TryParse(meta[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size))
+                throw new GitException("git ls-tree gave unexpected output");
+            list.Add(new BlobEntry(path, meta[2].ToLowerInvariant(), size));
+        }
+        return list;
     }
 
     public async Task<Stream?> OpenAsync(string path, long maxBytes, CancellationToken ct)

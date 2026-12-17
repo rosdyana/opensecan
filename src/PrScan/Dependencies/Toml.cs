@@ -16,15 +16,15 @@ public static class TomlLockParsers
         public string? SourceTableType;
     }
 
-    public static ParseResult ParsePoetryLock(Stream stream, string file, ParseLimits? limits = null) => Parse(stream, file, limits, poetry: true);
-    public static ParseResult ParseUvLock(Stream stream, string file, ParseLimits? limits = null) => Parse(stream, file, limits, poetry: false);
+    public static ParseResult ParsePoetryLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default) => Parse(stream, file, limits, poetry: true, ct);
+    public static ParseResult ParseUvLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default) => Parse(stream, file, limits, poetry: false, ct);
 
-    private static ParseResult Parse(Stream stream, string file, ParseLimits? limits, bool poetry)
+    private static ParseResult Parse(Stream stream, string file, ParseLimits? limits, bool poetry, CancellationToken ct)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = new BoundedLines(new LimitedStream(stream, lim.MaxFileBytes, "the file"), lim.MaxLineChars);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = new BoundedLines(new LimitedStream(stream, lim.MaxFileBytes, "the file", ct), lim.MaxLineChars);
 
         var packages = new List<Pkg>();
         Pkg? cur = null;
@@ -62,15 +62,18 @@ public static class TomlLockParsers
 
             // Multi-line arrays and inline tables: keep reading until the brackets balance.
             var depth = Depth(value);
+            StringBuilder? joined = null;
             while (depth > 0)
             {
                 var next = lines.ReadLine() ?? throw new FormatException("unterminated array or table");
                 var piece = StripComment(next).Trim();
                 if (piece.Contains("\"\"\"", StringComparison.Ordinal)) throw new FormatException($"multi-line string at line {lines.LineNumber}");
-                value += " " + piece;
+                joined ??= new StringBuilder(value);
+                if (joined.Length + 1 + piece.Length > lim.MaxLineChars) throw new ParseLimitException("a value is longer than the allowed maximum");
+                joined.Append(' ').Append(piece);
                 depth += Depth(piece);
-                if (value.Length > lim.MaxLineChars) throw new ParseLimitException("a value is longer than the allowed maximum");
             }
+            if (joined is not null) value = joined.ToString();
             if (depth < 0) throw new FormatException($"unbalanced brackets at line {lines.LineNumber}");
 
             if (cur is null) continue;

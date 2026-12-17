@@ -8,8 +8,8 @@ public static partial class XmlParsers
 {
     private const int MaxText = 4096;
 
-    private static XmlReader Open(Stream s, ParseLimits lim) => XmlReader.Create(
-        new LimitedStream(s, lim.MaxFileBytes, "the file"),
+    private static XmlReader Open(Stream s, ParseLimits lim, CancellationToken ct = default) => XmlReader.Create(
+        new LimitedStream(s, lim.MaxFileBytes, "the file", ct),
         new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -55,15 +55,15 @@ public static partial class XmlParsers
     }
 
     // ---- csproj, *.props, *.targets ----
-    public static ParseResult ParseMsBuild(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseMsBuild(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
+        var budget = new Budget(lim.MaxEntries, ct);
         var props = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var items = new List<(string Kind, string Name, string? Version, int Line)>();
 
-        using (var r = Open(stream, lim))
+        using (var r = Open(stream, lim, ct))
         {
             var stack = new Stack<string>();
             var positioned = false; // ReadElementContentAsString and Skip already move to the next node
@@ -151,12 +151,12 @@ public static partial class XmlParsers
     private static string Clip(string s) => s.Length > 40 ? s[..40] + "..." : s;
 
     // ---- packages.config ----
-    public static ParseResult ParsePackagesConfig(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePackagesConfig(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var r = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var r = Open(stream, lim, ct);
         var depth = 0;
         while (r.Read())
         {
@@ -186,15 +186,15 @@ public static partial class XmlParsers
         public bool Managed;
     }
 
-    public static ParseResult ParsePom(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePom(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
+        var budget = new Budget(lim.MaxEntries, ct);
         var props = new Dictionary<string, string>(StringComparer.Ordinal);
         var deps = new List<PomDep>();
 
-        using (var r = Open(stream, lim))
+        using (var r = Open(stream, lim, ct))
         {
             var path = new List<string>();
             PomDep? cur = null;

@@ -7,17 +7,17 @@ namespace PrScan.Dependencies;
 /// <summary>Line-based readers for yarn.lock, pnpm-lock.yaml, requirements.txt, go.mod and go.sum. Anything unexpected throws <see cref="FormatException"/>, which becomes "not checked".</summary>
 public static partial class TextLockParsers
 {
-    private static BoundedLines Open(Stream s, ParseLimits lim) => new(new LimitedStream(s, lim.MaxFileBytes, "the file"), lim.MaxLineChars);
+    private static BoundedLines Open(Stream s, ParseLimits lim, CancellationToken ct) => new(new LimitedStream(s, lim.MaxFileBytes, "the file", ct), lim.MaxLineChars);
 
     private static bool ValidName(string n, ParseLimits lim) => n.Length > 0 && n.Length <= lim.MaxNameChars && !n.Any(char.IsControl);
 
     // ---- yarn.lock (classic v1 and berry) ----
-    public static ParseResult ParseYarnLock(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseYarnLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = Open(stream, lim, ct);
 
         string? name = null, version = null, resolution = null, resolvedUrl = null;
         var keyLine = 0;
@@ -117,12 +117,12 @@ public static partial class TextLockParsers
     }
 
     // ---- pnpm-lock.yaml ----
-    public static ParseResult ParsePnpmLock(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParsePnpmLock(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = Open(stream, lim, ct);
 
         var major = -1;
         var inPackages = false;
@@ -221,12 +221,12 @@ public static partial class TextLockParsers
     [GeneratedRegex(@"^===?\s*([A-Za-z0-9][A-Za-z0-9._!+\-]*)$", RegexOptions.CultureInvariant, 200)]
     private static partial Regex ReqPin();
 
-    public static ParseResult ParseRequirements(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseRequirements(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = Open(stream, lim, ct);
 
         var sb = new StringBuilder();
         var firstLine = 0;
@@ -285,12 +285,12 @@ public static partial class TextLockParsers
     [GeneratedRegex(@"^go\s+(\d+)\.(\d+)", RegexOptions.CultureInvariant, 200)]
     private static partial Regex GoDirective();
 
-    public static ParseResult ParseGoMod(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseGoMod(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = Open(stream, lim, ct);
 
         var requires = new List<(string Name, string Version, bool Indirect, int Line)>();
         var replaces = new List<(string Old, string? OldVer, string New, string? NewVer)>();
@@ -370,12 +370,12 @@ public static partial class TextLockParsers
         static bool IsLocalPath(string p) => p.StartsWith("./", StringComparison.Ordinal) || p.StartsWith("../", StringComparison.Ordinal) || p.StartsWith('/') || p == "." || p == "..";
     }
 
-    public static ParseResult ParseGoSum(Stream stream, string file, ParseLimits? limits = null)
+    public static ParseResult ParseGoSum(Stream stream, string file, ParseLimits? limits = null, CancellationToken ct = default)
     {
         var lim = limits ?? ParseLimits.Default;
         var res = new ParseResult();
-        var budget = new Budget(lim.MaxEntries);
-        using var lines = Open(stream, lim);
+        var budget = new Budget(lim.MaxEntries, ct);
+        using var lines = Open(stream, lim, ct);
         string? l;
         while ((l = lines.ReadLine()) is not null)
         {
