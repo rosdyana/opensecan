@@ -15,6 +15,7 @@
             · <code>@f.File</code>@(f.Anchored ? ":" + f.Line : "")
             @if (!f.Anchored) { <span> · not on a changed line</span> }
             @if (v.IsWaived) { <span> · waived by @(f.WaivedBy ?? "unknown")</span> }
+            @if (v.IsRejected) { <span> · rejected by the second check</span> }
             @if (v.IsFixed) { <span> · fixed@(f.FixedCommit is { Length: > 0 } c ? " in " + Fmt.ShortSha(c) : "")</span> }
           </p>
           @if (f.LineText.Length > 0)
@@ -128,7 +129,7 @@
   {
     <p class="notice">Showing the first @ReportModel.MaxShown findings; @Model.Hidden more match. Narrow the filter.</p>
   }
-  @if (Model.Open.Count + Model.Waived.Count + Model.Fixed.Count == 0)
+  @if (Model.Open.Count + Model.Waived.Count + Model.Fixed.Count + Model.Rejected.Count == 0)
   {
     <p>No findings match.</p>
   }
@@ -155,6 +156,12 @@
   {
     <h3>Fixed (@Model.Fixed.Count)</h3>
     @foreach (var v in Model.Fixed) { Finding(v); }
+  }
+  @if (Model.Rejected.Count > 0)
+  {
+    <h3>Rejected by the second check (@Model.Rejected.Count)</h3>
+    <p class="muted">A separate model session tried to disprove these critical and high findings. They have no comment and do not count in the gate. The check can be wrong, so read the reasons.</p>
+    @foreach (var v in Model.Rejected) { Finding(v); }
   }
 </section>
 

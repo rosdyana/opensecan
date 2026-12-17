@@ -271,6 +271,10 @@ public sealed record LlmReply(int Status, string Body, int DelayMs = 0)
     public static LlmReply Checks(params (long Id, string Verdict, string Reason)[] answers) =>
         ToolCalls(("submit_checks", new { results = answers.Select(a => new { id = a.Id, verdict = a.Verdict, reason = a.Reason }).ToArray() }));
 
+    /// <summary>The second check's answers: id, "confirmed" or "rejected", reason, and the evidence of a rejection.</summary>
+    public static LlmReply Verdicts(params (int Id, string Verdict, string Reason, string? File, int? Line)[] answers) =>
+        ToolCalls(("submit_verification", new { results = answers.Select(a => new { id = a.Id, verdict = a.Verdict, reason = a.Reason, evidence_file = a.File, evidence_line = a.Line }).ToArray() }));
+
     public static object Finding(string severity, string file, int line, string title, string category = "bug", string explanation = "Explained.", string? suggestion = "Fix it.", long? knownId = null, (string File, int Line)? duplicateOf = null) =>
         new { severity, category, file, line, title, explanation, suggestion, known_id = knownId, duplicate_of = duplicateOf is { } d ? new { file = d.File, line = d.Line } : null };
 }
@@ -282,12 +286,18 @@ public sealed class FakeLlm : LoopbackServer
 
     /// <summary>Answers requests of the separate check of earlier findings; by default it answers nothing, so findings stay open.</summary>
     public Func<JsonNode, int, LlmReply> CheckScript = (_, _) => LlmReply.Checks();
+
+    /// <summary>Answers requests of the second check of new critical and high findings; by default it answers nothing, so findings stay confirmed.</summary>
+    public Func<JsonNode, int, LlmReply> VerifyScript = (_, _) => LlmReply.Verdicts();
     private int _inFlight, _maxInFlight;
     public int MaxConcurrent => _maxInFlight;
 
-    public static bool IsCheck(JsonNode req) => req["tools"]?.AsArray().Any(t => t?["function"]?["name"]?.ToString() == "submit_checks") == true;
+    public static bool IsCheck(JsonNode req) => HasTool(req, "submit_checks");
+    public static bool IsVerify(JsonNode req) => HasTool(req, "submit_verification");
+    private static bool HasTool(JsonNode req, string name) => req["tools"]?.AsArray().Any(t => t?["function"]?["name"]?.ToString() == name) == true;
     public int CheckCalls => Bodies.Count(b => b.Contains("submit_checks", StringComparison.Ordinal));
-    public int ReviewCalls => Bodies.Count(b => !b.Contains("submit_checks", StringComparison.Ordinal));
+    public int VerifyCalls => Bodies.Count(b => b.Contains("submit_verification", StringComparison.Ordinal));
+    public int ReviewCalls => Bodies.Count(b => !b.Contains("submit_checks", StringComparison.Ordinal) && !b.Contains("submit_verification", StringComparison.Ordinal));
     private int _calls;
     public int Calls => _calls;
     public int RetryAfterSeconds { get; set; }
@@ -303,7 +313,7 @@ public sealed class FakeLlm : LoopbackServer
         int n = Interlocked.Increment(ref _calls) - 1;
         lock (Bodies) Bodies.Add(body);
         var req = JsonNode.Parse(body)!;
-        var reply = IsCheck(req) ? CheckScript(req, n) : Script(req, n);
+        var reply = IsCheck(req) ? CheckScript(req, n) : IsVerify(req) ? VerifyScript(req, n) : Script(req, n);
         var now = Interlocked.Increment(ref _inFlight);
         int seen;
         while ((seen = Volatile.Read(ref _maxInFlight)) < now && Interlocked.CompareExchange(ref _maxInFlight, now, seen) != seen) { }
@@ -317,6 +327,9 @@ public sealed class FakeLlm : LoopbackServer
     }
 
     /// <summary>Ids of the earlier findings a check request asks about.</summary>
+    public static int[] VerifyIds(JsonNode req) =>
+        System.Text.RegularExpressions.Regex.Matches(req["messages"]!.ToJsonString(), @"- id (\d+):").Select(m => int.Parse(m.Groups[1].Value)).Distinct().ToArray();
+
     public static long[] EarlierIds(JsonNode req) =>
         System.Text.RegularExpressions.Regex.Matches(req["messages"]!.ToJsonString(), @"- id (\d+):").Select(m => long.Parse(m.Groups[1].Value)).Distinct().ToArray();
 }

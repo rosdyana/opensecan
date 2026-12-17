@@ -19,8 +19,8 @@ public static class ScanFingerprint
     public static string ConfigHash(ScanOptions scan)
     {
         var sb = new StringBuilder();
-        sb.Append(Prompts.System()).Append('\0').Append(Prompts.CheckSystem()).Append('\0');
-        foreach (var t in ReviewTools.Definitions.Concat(ReviewTools.CheckDefinitions)) sb.Append(t.Name).Append(t.InputSchemaJson).Append('\0');
+        sb.Append(Prompts.System()).Append('\0').Append(Prompts.CheckSystem()).Append('\0').Append(Prompts.VerifySystem()).Append('\0');
+        foreach (var t in ReviewTools.Definitions.Concat(ReviewTools.CheckDefinitions).Concat(ReviewTools.VerifyDefinitions)) sb.Append(t.Name).Append(t.InputSchemaJson).Append('\0');
         foreach (var g in scan.EffectiveSkipGlobs) sb.Append(g).Append('\0');
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }

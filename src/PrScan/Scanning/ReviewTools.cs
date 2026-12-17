@@ -11,6 +11,8 @@ public static class ReviewTools
 
     public const string SubmitChecksName = "submit_checks";
 
+    public const string SubmitVerificationName = "submit_verification";
+
     private static readonly LlmTool[] Research =
     [
         new("read_file", "Read a file of the scanned commit with line numbers (at most 400 lines per call).",
@@ -26,6 +28,20 @@ public static class ReviewTools
 
     public static readonly IReadOnlyList<LlmTool> CheckDefinitions =
         [.. Research, new(SubmitChecksName, "Submit your verdict for every earlier finding. Call this exactly once, when you are done.", CheckSchema, Strict: true)];
+
+    public static readonly IReadOnlyList<LlmTool> VerifyDefinitions =
+        [.. Research, new(SubmitVerificationName, "Submit your verdict for every finding. Call this exactly once, when you are done.", VerifySchema, Strict: true)];
+
+    private const string VerifySchema = """
+    {"type":"object","additionalProperties":false,"required":["results"],
+     "properties":{"results":{"type":"array","description":"Exactly one entry per finding id you were given","items":{"type":"object","additionalProperties":false,
+       "required":["id","verdict","reason","evidence_file","evidence_line"],
+       "properties":{"id":{"type":"integer"},
+         "verdict":{"type":"string","enum":["confirmed","rejected"],"description":"confirmed: you could not disprove it or you are unsure; rejected: you found concrete evidence that the problem cannot happen"},
+         "reason":{"type":"string","description":"One or two sentences that say why, at most 500 characters"},
+         "evidence_file":{"type":["string","null"],"description":"For rejected: repository-relative path of the code that shows the problem cannot happen. Otherwise null"},
+         "evidence_line":{"type":["integer","null"],"description":"For rejected: the line in that file. Otherwise null"}}}}}}
+    """;
 
     private const string SubmitSchema = """
     {"type":"object","additionalProperties":false,"required":["what_changed","risky_areas","findings"],

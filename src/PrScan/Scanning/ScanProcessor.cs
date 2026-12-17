@@ -11,7 +11,7 @@ namespace PrScan.Scanning;
 /// <summary>Runs one scan from start to finish. Every failure path ends in status error; only the publisher posts succeeded.</summary>
 public sealed class ScanProcessor(
     ScanStore scans, RepoStore repos, FindingStore findings, IAdoClient ado, GitService git, IProviderRegistry providers,
-    Reviewer reviewer, EarlierChecker checker, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
+    Reviewer reviewer, EarlierChecker checker, FindingVerifier verifier, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
     TimeProvider time, ILogger<ScanProcessor> log)
 {
     /// <summary>How often a running scan checks whether a newer push superseded it.</summary>
@@ -170,6 +170,8 @@ public sealed class ScanProcessor(
         Dictionary<long, CheckVerdict> verdicts = [];
         HashSet<long> changedSince = [];
         HashSet<string> skippedNow = new(StringComparer.Ordinal);
+        List<FindingRow> rows = [];
+        var verifyNote = "";
         if (aiOn)
         {
             var allPaths = changes.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
@@ -194,24 +196,25 @@ public sealed class ScanProcessor(
             // Not reviewed after all: skipped by the reviewer, or never parsed under its own name (git quotes unusual names in a diff).
             var parsed = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
             skippedNow = review.Skipped.Select(s => s.Path).Concat(plan.ToReview.Where(c => !parsed.Contains(c.Path)).Select(c => c.Path)).ToHashSet(StringComparer.Ordinal);
+
+            // The stored line text of an AI finding is the diff line: secrets in it are replaced before anything is stored.
+            var anchored = Anchoring.Anchor(review.Findings, files).Select(a => a with { LineText = SecretRedactor.RedactLine(a.LineText, int.MaxValue) }).ToList();
+            // Reconciling and the second check of new critical and high findings, before the PR is re-read, so a push during it ends as outdated.
+            var reconciled = await verifier.ReconcileAsync(new AiReconcileInput(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlierAi, anchored, verdicts, changedSince,
+                new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)), files,
+                plan.Carried.Select(c => c.Path).ToHashSet(StringComparer.Ordinal), provider!, budget), ct);
+            rows = reconciled.Rows;
+            verifyNote = reconciled.Note;
         }
 
         // A push during the scan makes this result stale: post nothing.
         var again = await ado.GetPullRequestAsync(repo.Id, pr.PullRequestId, ct);
         if (again is null || !scan.Matches(again) || again.Status != "active") throw new OutdatedCommitException();
 
-        List<FindingRow> rows;
-        if (aiOn)
+        if (!aiOn)
         {
-            // The stored line text of an AI finding is the diff line: secrets in it are replaced before anything is stored.
-            var anchored = Anchoring.Anchor(review.Findings, files).Select(a => a with { LineText = SecretRedactor.RedactLine(a.LineText, int.MaxValue) }).ToList();
-            rows = Reconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlierAi, anchored, verdicts, changedSince,
-                new DiffView(view.ChangedPaths, view.SkippedPaths.Union(skippedNow).ToHashSet(StringComparer.Ordinal)));
-        }
-        else
-        {
-            // Built-in only: the AI findings stay open exactly as they are (and stay linked to this scan, so retention keeps them).
-            rows = [.. earlierAi.Where(e => e.State == FindingState.Open).Select(e => e with { LastScanId = scan.Id })];
+            // Built-in only: the AI findings stay as they are (and stay linked to this scan, so retention keeps them).
+            rows = [.. earlierAi.Where(e => e.State is FindingState.Open or FindingState.Rejected).Select(e => e with { LastScanId = scan.Id })];
         }
         rows.AddRange(BuiltInReconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, builtIn, view.ChangedPaths));
 
@@ -224,6 +227,7 @@ public sealed class ScanProcessor(
         if (aiOn)
         {
             note = plan.Kind == ReviewPlan.Full ? $"Everything was reviewed ({plan.Reason})." : $"{plan.Reason}; the other {plan.Carried.Count} keep their earlier results.";
+            if (verifyNote.Length > 0) note += " " + verifyNote;
             summaryItems = await BuildSummaryItemsAsync(scan, plan, review, outcomes, ct);
             summary = PrSummary.Render(summaryItems) is { Length: > 0 } text ? text
                 : plan.Kind == ReviewPlan.Incremental ? "No file changed since the last review." : "No reviewable changes: every changed file was skipped.";

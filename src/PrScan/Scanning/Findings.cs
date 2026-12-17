@@ -36,3 +36,15 @@ public sealed record EarlierFinding(long Id, string File, int Line, string Sever
 public sealed record ReviewResult(
     IReadOnlyList<SummaryEntry> Changes, IReadOnlyList<SummaryEntry> Risks, IReadOnlyList<RawFinding> Findings,
     IReadOnlyList<Skipped> Skipped);
+
+/// <summary>The second check's answer for one new finding. Evidence is only meaningful for a rejection.</summary>
+public sealed record VerifyVerdict(string Verdict, string Reason, string? EvidenceFile, int? EvidenceLine);
+
+public static class VerifyVerdicts
+{
+    public const string Confirmed = "confirmed", Rejected = "rejected";
+    public static readonly string[] All = [Confirmed, Rejected];
+}
+
+/// <summary>What the second check is shown for one new critical or high finding.</summary>
+public sealed record VerifyItem(int Id, string File, int Line, string Severity, string Category, string Title, string Body, string Hunk);

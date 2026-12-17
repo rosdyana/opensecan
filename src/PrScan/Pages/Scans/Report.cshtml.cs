@@ -9,12 +9,13 @@ using PrScan.Scanning;
 
 namespace PrScan.Pages.Scans;
 
-/// <summary>A finding as one scan saw it. StateInScan is "open" or "fixed".</summary>
+/// <summary>A finding as one scan saw it. StateInScan is "open", "fixed" or "rejected" (by the second check).</summary>
 public sealed record FindingView(FindingRow F, string StateInScan)
 {
     public bool IsFixed => StateInScan == FindingState.Fixed;
-    public bool IsWaived => !IsFixed && F.Waived;
-    public bool IsOpen => !IsFixed && !F.Waived;
+    public bool IsRejected => StateInScan == FindingState.Rejected;
+    public bool IsWaived => !IsFixed && !IsRejected && F.Waived;
+    public bool IsOpen => !IsFixed && !IsRejected && !F.Waived;
 }
 
 /// <summary>
@@ -23,7 +24,7 @@ public sealed record FindingView(FindingRow F, string StateInScan)
 /// </summary>
 public sealed record ReportFilter(string? Severity, string? Category, string Show, string Q)
 {
-    public static readonly string[] Shows = ["all", "open", "waived", "fixed"];
+    public static readonly string[] Shows = ["all", "open", "waived", "fixed", "rejected"];
 
     public static ReportFilter From(string? severity, string? category, string? show, string? q, IEnumerable<FindingView> available) =>
         new(Severities.All.Contains(severity ?? "") ? severity : null,
@@ -35,7 +36,7 @@ public sealed record ReportFilter(string? Severity, string? Category, string Sho
         (Severity is null || v.F.Severity == Severity)
         && (Category is null || v.F.Category == Category)
         && (Q.Length == 0 || v.F.File.Contains(Q, StringComparison.OrdinalIgnoreCase) || v.F.Title.Contains(Q, StringComparison.OrdinalIgnoreCase))
-        && (Show == "all" || (Show == "open" && v.IsOpen) || (Show == "waived" && v.IsWaived) || (Show == "fixed" && v.IsFixed));
+        && (Show == "all" || (Show == "open" && v.IsOpen) || (Show == "waived" && v.IsWaived) || (Show == "fixed" && v.IsFixed) || (Show == "rejected" && v.IsRejected));
 }
 
 [Authorize(Policy = Roles.ViewPolicy)]
@@ -51,6 +52,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
     public List<FindingView> Open { get; private set; } = [];
     public List<FindingView> Waived { get; private set; } = [];
     public List<FindingView> Fixed { get; private set; } = [];
+    public List<FindingView> Rejected { get; private set; } = [];
     public int Hidden { get; private set; }
     public int TotalFindings { get; private set; }
     public List<SkippedFile> Skipped { get; private set; } = [];
@@ -81,6 +83,7 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         Open = shown.Where(v => v.IsOpen).ToList();
         Waived = shown.Where(v => v.IsWaived).ToList();
         Fixed = shown.Where(v => v.IsFixed).ToList();
+        Rejected = shown.Where(v => v.IsRejected).ToList();
         Skipped = await scans.SkippedAsync(id, ct);
         return Page();
     }

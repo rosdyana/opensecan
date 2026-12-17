@@ -13,7 +13,7 @@ public static class FindingSource
 
 public static class FindingState
 {
-    public const string Open = "open", Fixed = "fixed";
+    public const string Open = "open", Fixed = "fixed", Rejected = "rejected";
 }
 
 public sealed record RepoRow(string Id, string Project, string Name, bool Enabled, string? Provider, string Gate, bool ScanDrafts, bool BuiltInOnly = false, string DisabledScanners = "")

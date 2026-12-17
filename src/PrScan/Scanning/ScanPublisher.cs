@@ -74,6 +74,8 @@ public sealed class ScanPublisher(
         var prId = pr.PullRequestId;
         // Problems that were already in the file are only counted in the summary: no comment, no thread.
         if (row.Existing) return;
+        // Rejected by the second check: no thread, ever. The report lists it so a wrong rejection can be noticed.
+        if (row.State == FindingState.Rejected) return;
         if (row.State == FindingState.Fixed)
         {
             var switchedOff = row.Reason == BuiltInReconciler.SwitchedOff;
@@ -231,6 +233,9 @@ public sealed class ScanPublisher(
         var existing = rows.Count(r => r.State == FindingState.Open && r.Existing && !r.Waived);
         if (existing > 0)
             sb.Append($"Existing problems in touched files (report only, not counted by the gate): {existing}. See the report.\n\n");
+        var rejected = rows.Count(r => r.State == FindingState.Rejected && r.LastScanId == scan.Id);
+        if (rejected > 0)
+            sb.Append($"Rejected by the second check: {rejected} critical or high finding(s) of the AI review. They have no comment and do not count in the gate. The check can be wrong, so please read them in the [report]({ReportUrl(scan.Id)}).\n\n");
         if (notScanned > 0)
             sb.Append($"Not fully scanned by the built-in checks: {notScanned} file(s), because of a size limit or an unreadable file. The report lists them.\n\n");
 
