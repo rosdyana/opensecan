@@ -55,7 +55,8 @@ if ($appName.Length -eq 0 -or $appName.Contains('/')) { throw "AppPath must be o
 
 # Full paths without a trailing separator, so relative paths, "..", forward slashes and trailing slashes cannot hide an overlap.
 function Resolve-FullPath([string]$Path) {
-    $full = [System.IO.Path]::GetFullPath($Path)
+    # PowerShell's own location, not the process directory that .NET would use for a relative path.
+    $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
     $root = [System.IO.Path]::GetPathRoot($full)
     if ($full.TrimEnd('\', '/') -eq $root.TrimEnd('\', '/')) { return $root }   # a drive root keeps its separator
     return $full.TrimEnd('\', '/')
