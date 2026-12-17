@@ -1,0 +1,21 @@
+@page "/signin"
+@model SignInModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+<h1>Sign in</h1>
+@if (Model.DevMode)
+{
+  <p>Microsoft sign-in is not configured. Development sign-in:</p>
+  <ul>
+    @foreach (var r in Roles.All)
+    {
+      <li><a href="~/dev-signin?role=@r&amp;returnUrl=@Uri.EscapeDataString(Model.ReturnUrl)">@r</a></li>
+    }
+    <li><a href="~/dev-signin?role=none&amp;returnUrl=@Uri.EscapeDataString(Model.ReturnUrl)">No role</a></li>
+  </ul>
+}
+else
+{
+  <p>Sign-in is not configured. Ask an administrator.</p>
+}

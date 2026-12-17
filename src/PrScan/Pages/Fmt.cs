@@ -1,0 +1,49 @@
+using System.Globalization;
+using PrScan.Data;
+using PrScan.Options;
+
+namespace PrScan.Pages;
+
+public static class Fmt
+{
+    public static string Time(DateTime? t) => t is null ? "" : t.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+    public static string Iso(DateTime? t) => t is null ? "" : t.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    public static string Duration(DateTime? from, DateTime? to)
+    {
+        if (from is null || to is null) return "";
+        var d = to.Value - from.Value;
+        if (d < TimeSpan.Zero) d = TimeSpan.Zero;
+        return d.TotalMinutes >= 1 ? $"{(int)d.TotalMinutes} min {d.Seconds} s" : $"{d.TotalSeconds:F1} s";
+    }
+
+    public static string ShortSha(string s) => s.Length > 12 ? s[..12] : s;
+
+    public static string Number(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
+
+    public static string RepoName(RepoRow? r, string fallbackId) => r is null ? fallbackId : r.Project + " / " + r.Name;
+
+    /// <summary>Link to the PR in Azure DevOps, built only from the configured collection URL and the repo names stored from Azure DevOps.</summary>
+    public static string? PullRequestUrl(AdoOptions ado, RepoRow? repo, int prId)
+    {
+        if (repo is null || !Uri.TryCreate(ado.CollectionUrl, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps) return null;
+        return $"{ado.CollectionUrl.TrimEnd('/')}/{Uri.EscapeDataString(repo.Project)}/_git/{Uri.EscapeDataString(repo.Name)}/pullrequest/{prId}";
+    }
+}
+
+/// <summary>Short messages the pages can show after an action. The query string only picks a key, so no text is ever reflected.</summary>
+public static class Notices
+{
+    public static readonly Dictionary<string, string> Known = new()
+    {
+        ["rescan-queued"] = "Re-scan queued.",
+        ["rescan-refused"] = "Re-scan was not started: the repository is disabled or the PR is no longer active.",
+        ["rescan-ado"] = "Re-scan was not started: Azure DevOps could not be reached.",
+        ["saved"] = "Settings saved.",
+        ["nochange"] = "Nothing changed.",
+        ["refreshed"] = "Repository list refreshed from Azure DevOps.",
+        ["refresh-failed"] = "Azure DevOps could not be reached.",
+    };
+
+    public static string? Lookup(string? key) => key is not null && Known.TryGetValue(key, out var v) ? v : null;
+}

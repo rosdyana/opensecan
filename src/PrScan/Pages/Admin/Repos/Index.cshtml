@@ -1,0 +1,47 @@
+@page "/admin/repos"
+@model PrScan.Pages.Admin.Repos.IndexModel
+@{
+    ViewData["Title"] = "Repositories";
+}
+<h1>Repositories</h1>
+<p>Only enabled repositories are scanned. Repositories come from Azure DevOps and start disabled.</p>
+<p class="notice">Every user with the Viewer role can read the reports, including code lines, of all scanned repositories, whatever their Azure DevOps permissions are.</p>
+<form method="post" asp-page-handler="Refresh">
+  <button type="submit">Refresh list from Azure DevOps</button>
+</form>
+
+@if (Model.Repos.Count == 0)
+{
+  <p>No repositories yet. Refresh the list from Azure DevOps.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">Repositories</caption>
+    <thead>
+      <tr>
+        <th scope="col">Repository</th>
+        <th scope="col">Enabled</th>
+        <th scope="col">Provider</th>
+        <th scope="col">Gate</th>
+        <th scope="col">Draft PRs</th>
+        <th scope="col"><span class="sr">Edit</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      @foreach (var r in Model.Repos)
+      {
+        <tr>
+          <td>@r.Project / @r.Name</td>
+          <td>@(r.Enabled ? "yes" : "no")</td>
+          <td>@(r.Provider ?? "default")</td>
+          <td>@r.Gate</td>
+          <td>@(r.ScanDrafts ? "scanned" : "skipped")</td>
+          <td><a asp-page="/Admin/Repos/Edit" asp-route-id="@r.Id">Edit<span class="sr"> @r.Project / @r.Name</span></a></td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}

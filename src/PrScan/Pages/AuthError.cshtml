@@ -1,0 +1,8 @@
+@page "/auth-error"
+@model AuthErrorModel
+@{
+    ViewData["Title"] = "Sign-in failed";
+}
+<h1>Sign-in failed</h1>
+<p>Microsoft sign-in did not complete, or the account is not from the allowed tenant. Try again; if it keeps failing, ask an administrator to check the audit log and application log.</p>
+<p><a asp-page="/SignIn">Try again</a></p>

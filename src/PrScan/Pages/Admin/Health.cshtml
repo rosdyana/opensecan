@@ -1,0 +1,23 @@
+@page "/admin/health"
+@model PrScan.Pages.Admin.HealthModel
+@{
+    ViewData["Title"] = "Health";
+}
+<h1>Health</h1>
+<p>Checked when you open this page. Reload to check again.</p>
+<div class="scroll">
+<table>
+  <caption class="sr">Health checks</caption>
+  <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
+  <tbody>
+    @foreach (var i in Model.Items)
+    {
+      <tr>
+        <td>@i.Name</td>
+        <td><span class="status @(i.Ok ? "s-succeeded" : "s-failed")">@(i.Ok ? "OK" : "Problem")</span></td>
+        <td class="wrap">@i.Detail</td>
+      </tr>
+    }
+  </tbody>
+</table>
+</div>

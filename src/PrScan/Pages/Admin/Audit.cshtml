@@ -1,0 +1,39 @@
+@page "/admin/audit"
+@model PrScan.Pages.Admin.AuditModel
+@{
+    ViewData["Title"] = "Audit log";
+}
+<h1>Audit log</h1>
+<p>@Model.Total entries, newest first. Times are UTC.</p>
+@if (Model.Rows.Count == 0)
+{
+  <p>No entries.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">Audit log</caption>
+    <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+      @foreach (var r in Model.Rows)
+      {
+        <tr>
+          <td><time datetime="@Fmt.Iso(r.At)">@Fmt.Time(r.At)</time></td>
+          <td class="wrap">@r.Actor</td>
+          <td>@r.Action</td>
+          <td class="wrap"><code>@r.Detail</code></td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}
+@if (Model.LastPage > 1)
+{
+  <nav class="pager" aria-label="Pages">
+    @if (Model.PageNo > 1) { <a asp-page="/Admin/Audit" asp-route-p="@(Model.PageNo - 1)" rel="prev">Previous</a> }
+    <span>Page @Model.PageNo of @Model.LastPage</span>
+    @if (Model.PageNo < Model.LastPage) { <a asp-page="/Admin/Audit" asp-route-p="@(Model.PageNo + 1)" rel="next">Next</a> }
+  </nav>
+}

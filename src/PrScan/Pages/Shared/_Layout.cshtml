@@ -1,0 +1,46 @@
+@{
+    var notice = Notices.Lookup(Context.Request.Query["msg"].ToString());
+    var signedIn = User.Identity?.IsAuthenticated == true;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>@(ViewData["Title"] is string t ? t + " - " : "")PrScan</title>
+  <link rel="stylesheet" href="~/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" asp-page="/Index">PrScan</a>
+    @if (signedIn && User.CanView())
+    {
+      <nav aria-label="Main">
+        <a asp-page="/Index">Scans</a>
+        @if (User.IsAdmin())
+        {
+          <a asp-page="/Admin/Repos/Index">Repositories</a>
+          <a asp-page="/Admin/Health">Health</a>
+          <a asp-page="/Admin/Audit">Audit log</a>
+        }
+      </nav>
+    }
+    @if (signedIn)
+    {
+      <form method="post" asp-page="/SignOut" class="who">
+        <span>@User.Actor() (@User.RoleLabel())</span>
+        <button type="submit">Sign out</button>
+      </form>
+    }
+  </header>
+  <main id="main">
+    @if (notice is not null)
+    {
+      <p class="notice" role="status">@notice</p>
+    }
+    @RenderBody()
+  </main>
+</body>
+</html>
