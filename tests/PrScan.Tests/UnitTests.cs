@@ -258,6 +258,27 @@ public class AnchoringAndMatchingTests
     }
 
     [Fact]
+    public void Naming_a_waived_id_cannot_hide_a_worse_finding_in_its_file()
+    {
+        var waived = Row(7, "fp-w", waived: true, threadStatus: "wontFix") with { Severity = "low", Title = "old low problem" };
+        var found = Anchoring.Anchor([R(11, "SQL injection", sev: "critical", known: 7)], [File()]);
+        var rows = Run([waived], found, NoVerdicts, None, View());
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, x => x.Id == 0 && !x.Waived && x.Severity == "critical");
+        Assert.True(Gate.Fails(rows, "high", false));
+    }
+
+    [Fact]
+    public void Naming_a_known_id_never_lowers_its_severity()
+    {
+        var open = Row(7, "fp-o") with { Severity = "critical" };
+        var found = Anchoring.Anchor([R(11, "same thing, minor", sev: "low", known: 7)], [File()]);
+        var r = Assert.Single(Run([open], found, NoVerdicts, None, View()));
+        Assert.Equal("critical", r.Severity);
+        Assert.Equal("same thing, minor", r.Title);
+    }
+
+    [Fact]
     public void A_new_finding_on_the_line_of_an_open_one_leaves_both_open_with_distinct_fingerprints()
     {
         var found = Anchoring.Anchor([R(11, "another problem")], [File()]);
@@ -274,7 +295,7 @@ public class AnchoringAndMatchingTests
     public void A_waived_row_matched_through_known_id_keeps_its_text_severity_and_category()
     {
         var waived = Row(7, "fp-w", waived: true, threadStatus: "byDesign") with { Severity = "low", Category = "maintainability", Title = "original", Body = "original body" };
-        var found = Anchoring.Anchor([R(11, "attacker words", sev: "critical", cat: "security", known: 7)], [File()]);
+        var found = Anchoring.Anchor([R(11, "attacker words", sev: "low", cat: "security", known: 7)], [File()]); // worse: see the next tests
         var r = Assert.Single(Run([waived], found, NoVerdicts, None, View()));
         Assert.Equal((true, "low", "maintainability", "original", "original body"), (r.Waived, r.Severity, r.Category, r.Title, r.Body));
         Assert.Equal("c1", r.LastSeenCommit);

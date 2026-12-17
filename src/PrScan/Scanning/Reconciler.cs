@@ -30,7 +30,10 @@ public static class Reconciler
         {
             // An open row is matched only through known_id: a finding on the same line is usually a different problem, and a
             // waiver must never be inherited by one. First finding per id updates the row, later ones are new rows.
-            if (n.Raw.KnownId is { } kid && !used.Contains(kid) && openById.TryGetValue(kid, out var known) && known.File == n.Raw.File)
+            // A waived row absorbs only a finding that is no worse than what was waived: otherwise a PR could name a waived id to
+            // hide a new, worse problem in the same file.
+            if (n.Raw.KnownId is { } kid && !used.Contains(kid) && openById.TryGetValue(kid, out var known) && known.File == n.Raw.File
+                && !(known.Waived && Severities.Rank(n.Raw.Severity) > Severities.Rank(known.Severity)))
             {
                 used.Add(kid);
                 output.Add(Update(known, n, scanId, currentCommit));
@@ -108,7 +111,10 @@ public static class Reconciler
         // cannot be reused for other words; only where the problem is now moves.
         if (known.Waived)
             return known with { Line = n.Raw.Line, LineText = n.LineText, Anchored = n.Anchored, LastScanId = scanId, LastSeenCommit = commit };
-        return Reopen(Apply(known, n, scanId, commit), reason, commit, returned: false);
+        // Naming a known id never lowers its severity: that would let a PR talk an open critical finding down below the gate.
+        var kept = Apply(known, n, scanId, commit);
+        if (Severities.Rank(known.Severity) > Severities.Rank(kept.Severity)) kept = kept with { Severity = known.Severity };
+        return Reopen(kept, reason, commit, returned: false);
     }
 
     private static string OneLine(string s, int max) { s = s.ReplaceLineEndings(" "); return s.Length <= max ? s : s[..max] + "..."; }
