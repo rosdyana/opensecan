@@ -56,6 +56,6 @@ pre.text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit;
 .sevhead { text-transform: capitalize; }
 dl.grid { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1.25rem; margin: 0; }
 dl.grid dt { color: var(--muted); } dl.grid dd { margin: 0; overflow-wrap: anywhere; }
-.notice { padding: .5rem .75rem; border: 1px solid var(--line); border-left: 4px solid var(--link); background: var(--panel); border-radius: 4px; }
-.notice.error { border-left-color: var(--bad); }
+.notice { padding: .5rem .75rem; border: 1px solid var(--link); background: var(--panel); border-radius: 4px; }
+.notice.error { border-color: var(--bad); }
 .pager { display: flex; gap: 1rem; align-items: center; margin: 1rem 0; }
