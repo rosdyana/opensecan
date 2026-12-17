@@ -219,6 +219,26 @@ A failed verification keeps the finding as confirmed. Built-in findings skip thi
 **Trial mode:** the status is `succeeded` with the description "Trial: would have failed (n)". Scan errors still post
 `error`.
 
+### Corrections after the built-in scanner review
+- Limits per file keep findings by severity; high and critical ones are never dropped. A file that was cut or could not
+  be read as text counts as not fully scanned, so its open findings stay open.
+- UTF-16 files (common for `.sql`, `.config`, `.ps1`) are decoded and scanned, although Git calls them binary.
+- A secret or rule hit that was already in the base version of a changed or deleted file is existing, also when its line
+  was edited or moved. Copies are counted, so an extra copy is new.
+- A password found by its name or place (assignment, URL, connection string) is `medium` in test, example and demo
+  files and for a database on the same machine. Real key formats (GitHub, AWS, Azure and so on) are never lowered.
+- `high` is only for rules that are nearly always a real problem. Checked against 1,832 files of other local projects.
+- What ran is stored with the scan, so a re-publish after a settings change still tells the truth.
+
+### Dependency decisions
+- A vulnerability is introduced when no version of that package in the base was affected by it. An upgrade that only
+  reduces the number of vulnerabilities passes.
+- Advisories with an id or alias `MAL-` (malicious packages, about 97% of the npm records) have no severity in the feed
+  and are always `critical`. The advice is removal, never an upgrade.
+- Records that share an id or alias (GHSA, CVE, PYSEC) are one vulnerability.
+- CVSS v4 scores are not calculated; the severity word of the database is used, else `medium`, marked as assumed.
+- Measured with the real data: npm (233,795 records) and PyPI (26,648) import in about 10 s together.
+
 ## Quality and slop rules (stage A2)
 - Categories gain `quality`. Built-in quality and slop findings are `low` or `medium`. The gate ignores the category
   unless the repo enables "quality can fail the PR".
@@ -279,5 +299,8 @@ Over a limit: "not checked" in the report and summary, never silent.
 |---|---|---|
 | Anthropic.Foundry | Official client for Claude on Azure Foundry | Apache-2.0 |
 | Microsoft.Data.Sqlite | Database access | MIT |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | Entra ID sign-in | MIT |
+| Microsoft.CodeAnalysis.CSharp | C# syntax tree for the quality rules | MIT |
+| Microsoft.Bcl.Cryptography (version pin only) | The version that OpenIdConnect would pull in has a known vulnerability | MIT |
 | Microsoft.AspNetCore.Mvc.Testing (tests) | In-process web tests | MIT |
 | xunit.v3 (tests) | Test framework | Apache-2.0 |

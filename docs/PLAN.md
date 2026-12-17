@@ -78,10 +78,10 @@ A feature is ticked only after its code is reviewed and its tests pass.
 - [ ] F24 Merge blocking through a required-status branch policy (set in Azure DevOps)
 
 **Web app**
-- [ ] F25 Report page: result, findings by severity, code snippets, skipped files, duration, token use
-- [ ] F26 Scan list, filtered by repo, status and date
-- [ ] F27 Re-scan button
-- [ ] F28 Microsoft Entra ID sign-in
+- [x] F25 Report page: result, findings by severity, code snippets, skipped files, duration, token use
+- [x] F26 Scan list, filtered by repo, status and date
+- [x] F27 Re-scan button
+- [x] F28 Microsoft Entra ID sign-in
 - [ ] F29 Health page: Azure DevOps, AI providers, Git, queue, and age of the vulnerability database
 - [ ] F77 Repo settings page: enable, AI provider or built-in only, gate level, scanners on/off, quality gate,
   trial mode, draft PRs
@@ -89,9 +89,9 @@ A feature is ticked only after its code is reviewed and its tests pass.
 - [ ] F79 Light and dark mode, works under an IIS sub-path
 
 **Roles**
-- [ ] F51 Three roles, enforced on the server for every page and action
-- [ ] F52 Roles come from Entra app roles, so access is managed in Entra; no role means no access
-- [ ] F53 Audit log: sign-ins, re-scans, settings changes
+- [x] F51 Three roles, enforced on the server for every page and action
+- [x] F52 Roles come from Entra app roles, so access is managed in Entra; no role means no access
+- [x] F53 Audit log: sign-ins, re-scans, settings changes
 
 | Action | Viewer | Reviewer | Admin |
 |---|---|---|---|
@@ -108,20 +108,20 @@ A feature is ticked only after its code is reviewed and its tests pass.
 
 **Built-in scanners (no AI)**
 Run first, inside the app, with repeatable results. Nothing is sent anywhere.
-- [ ] F59 Scanner interface, so more scanners can be added; each can be switched on or off per repo
-- [ ] F60 Secrets: passwords, tokens, API keys, private keys, connection strings. Values are masked in comments
+- [x] F59 Scanner interface, so more scanners can be added; each can be switched on or off per repo
+- [x] F60 Secrets: passwords, tokens, API keys, private keys, connection strings. Values are masked in comments
   and reports, and redacted from everything sent to the AI
 - [ ] F61 Vulnerable dependencies, like WhiteSource/Mend: package, version, CVE, severity, fixed version. Reads
   NuGet, npm, PyPI, Maven and Go manifests and lock files, including transitive packages when a lock file exists
 - [ ] F62 Local copy of the OSV vulnerability database, refreshed daily, or imported from a file if the server
   has no internet access. The report shows its age
-- [ ] F63 Code rules: SQL built by string joining, disabled TLS checks, weak crypto, unsafe deserialization,
+- [x] F63 Code rules: SQL built by string joining, disabled TLS checks, weak crypto, unsafe deserialization,
   command execution, empty catch blocks, debug leftovers, merge conflict markers
-- [ ] F64 Config rules: Dockerfile, Kubernetes, appsettings/web.config, pipeline YAML
-- [ ] F65 Size rules: very large files and functions, high complexity, duplicated blocks inside the PR
-- [ ] F66 Only problems the PR introduces can fail it; existing ones in touched files are report-only
-- [ ] F67 "Built-in only" mode per repo: no AI at all
-- [ ] F68 Built-in findings go to the AI as known, so it does not report them twice
+- [x] F64 Config rules: Dockerfile, Kubernetes, appsettings/web.config, pipeline YAML
+- [x] F65 Size rules: very large files and functions, high complexity, duplicated blocks inside the PR
+- [x] F66 Only problems the PR introduces can fail it; existing ones in touched files are report-only
+- [x] F67 "Built-in only" mode per repo: no AI at all
+- [x] F68 Built-in findings go to the AI as known, so it does not report them twice
 
 **Code quality and AI slop**
 Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
@@ -157,6 +157,7 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
 - [x] F31 PR code is read from Git objects and never checked out to disk; old reports removed after a configurable number of days
 - [x] F32 Interrupted scans are retried once on startup, then marked `error`
 - [ ] F33 IIS install script and guide, including certificates, bot account, service hook and branch policy
+  (written, not yet tested on Windows)
 
 ### Milestone 2: MCP server for Claude Code
 Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's PC, never on the server.
