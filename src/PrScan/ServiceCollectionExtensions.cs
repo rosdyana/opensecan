@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using PrScan.Ado;
 using PrScan.Ai;
 using PrScan.Data;
+using PrScan.Dependencies;
 using PrScan.Git;
 using PrScan.Options;
 using PrScan.Scanners;
@@ -64,6 +65,7 @@ public static class ServiceCollectionExtensions
         s.AddHostedService<ScanWorker>();
         s.AddHostedService<PollerService>();
         s.AddHostedService<RetentionService>();
+        s.AddDependencyScanning();
         return s;
     }
 }
