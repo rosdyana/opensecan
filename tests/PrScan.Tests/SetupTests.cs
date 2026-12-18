@@ -22,10 +22,12 @@ public sealed class SetupFixture : IAsyncDisposable
     public WebApplicationFactory<Program> Factory { get; }
 
     public FakeProbes Probes { get; } = new();
+    // A fixture given a directory shares it with another fixture: deleting it on dispose would pull the database away from that one.
+    private readonly bool _ownsDir = true;
 
     public SetupFixture(string? dir = null, string environment = "Production", Dictionary<string, string?>? extra = null, bool realProbes = false)
     {
-        if (dir is not null) Dir = dir;
+        if (dir is not null) { Dir = dir; _ownsDir = false; }
         var dataDir = Dir;
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -60,7 +62,7 @@ public sealed class SetupFixture : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Factory.DisposeAsync();
-        try { Directory.Delete(Dir, true); } catch (IOException) { }
+        if (_ownsDir) try { Directory.Delete(Dir, true); } catch (IOException) { }
     }
 }
 
@@ -300,9 +302,11 @@ public class SetupTests
     {
         // Entra values were removed (or settings.protected deleted) on an install that already has people: "/" sends everyone to /setup, so /setup must answer.
         var dir = Path.Combine(Path.GetTempPath(), "prscan-setup-" + Guid.NewGuid().ToString("N"));
+        await using var cleanup = new DeleteOnDispose(dir); // disposed last, after both fixtures
         await using (var seed = new SetupFixture(dir))
             await seed.Get<UserStore>().SeedAsync("old-admin", "old@example.test", "Admin");
         await using var f = new SetupFixture(dir);
+        Assert.NotNull(await f.Get<UserStore>().GetAsync("old-admin")); // the premise of this test: the Admin row survived
         Assert.True(f.Get<SetupState>().SetupMode);
         Assert.True(File.Exists(f.CodeFile));
         var s = f.Anonymous();
@@ -381,5 +385,14 @@ public sealed class FakeProbes : ISetupProbes
         EntraCalls++;
         LastEntra = (tenantId, clientId, clientSecret);
         return Task.FromResult(Entra);
+    }
+}
+
+internal sealed class DeleteOnDispose(string dir) : IAsyncDisposable
+{
+    public ValueTask DisposeAsync()
+    {
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+        return ValueTask.CompletedTask;
     }
 }
