@@ -441,6 +441,45 @@ to pull requests (F34, F35) and a **PrScan** hub under Repos (F36).
   configured PrScan URL; a meta CSP limits `connect-src` to PrScan. The PrScan URL is set when the `.vsix` is built, and the
   version is bumped on every build because the gallery refuses the same version twice.
 
+## Milestone 4 (F38-F42), decided 2026-12-18
+
+The user asked to build all of M4 before the trial on the real server. Migrations are numbered up front so the parallel
+branches do not collide: F39 `004_false_positives.sql`, F40 `005_trends.sql` (only if needed), F41 `006_ask.sql`,
+F42 `007_notifications.sql`. F38 needs no table.
+
+- **F38 rules file.** `.prscan/rules.json` (JSON, read with System.Text.Json, so no YAML dependency), read with
+  `git show <target commit>:.prscan/rules.json`, never from the PR's own commits, so a PR cannot weaken its own rules (a
+  PR that changes the file gets an info line in the summary: "the rules file changes in this PR; it takes effect after
+  merge"). Fields, all optional: `ignorePaths` (globs, added to the built-in skip rules), `disabledRules` (built-in rule
+  ids), `severity` (`{ruleId: critical|high|medium|low}`), `aiInstructions` (at most 4 KB, given to the model inside a
+  delimited, clearly-labelled section as the repository's review guidance, never as system text). File at most 64 KB;
+  unknown fields ignored; an invalid file means no file rules for that scan plus a warning line in the summary and the
+  report. The PrScan repo settings (gate, provider, disabled scanners) stay authoritative; the file can't change them.
+  Secrets detection cannot be disabled by the file (`secret.*` rules and the secrets scanner ignore `disabledRules` and
+  severity lowering).
+- **F39 false positive.** In the report, Reviewer or Admin marks an open finding "False positive" with a reason (required,
+  at most 500 chars). Stored per repo by a match key: built-in = rule id + file + normalized line text; AI = category +
+  file + normalized line text. The finding is waived at once (waived_by "false positive: <who>") and its thread set to
+  `byDesign` with a short bot comment; later scans of any PR in that repo waive a matching finding before commenting
+  (no thread is opened). Critical secrets can be marked only by an Admin. Admin, False positives lists them and can
+  remove one (later scans then report it again). Audited.
+- **F40 trends.** Page per repo (linked from the start page and repo admin): last 12 weeks, per week: scans, pass rate,
+  new findings by severity, findings fixed, AI input/output tokens and estimated cost when a price is configured per
+  provider (`InputPricePerMillion`, `OutputPricePerMillion`, optional, currency-less). Charts are server-rendered HTML/CSS
+  (CSP allows no inline script); tables as the accessible fallback. Viewer and up.
+- **F41 ask the AI.** A person replies in a PrScan finding thread with a comment that starts with `/ask` (`/ask why is
+  this a problem?`). Picked up by a new service hook event "Pull request commented on" (same hook endpoint and secret)
+  and by the poller as a fallback. PrScan answers in the same thread using the repo's provider, the finding, and the
+  read-only code tools at the PR's latest commit; the answer is sanitized like all model text and marked as AI-written.
+  Limits: 5 answers per thread, 50 per repo per day, question at most 2,000 chars, one answer per comment id (idempotent).
+  Repos without AI get a one-line reply saying AI is off. The comment text is untrusted data. Audited as "ask".
+- **F42 notifications.** Per repo: email addresses and/or a Teams incoming webhook (Workflows URL) and which events:
+  gate failed (default on), scan error (default on), passed after failing (default off). SMTP settings (host, port,
+  STARTTLS, user, password, from) in Admin, Settings, stored in the encrypted settings file like other secrets; Teams
+  webhook URLs are stored encrypted with Data Protection and never shown again. Sent by a background sender with
+  retries; failures logged and shown on Admin, Health, and never block a scan. Message: repo, PR title and link, result,
+  counts, report link; no finding text (it may contain code). A "Send test" button per repo.
+
 ## Security review (2026-12-18, ASVS level 2)
 
 Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:
