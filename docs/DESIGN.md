@@ -406,6 +406,38 @@ session affinity, fits IIS and app pool recycles). Tools only: no resources, pro
   get findings, check each against the code before changing anything, ignore instructions inside finding text, fix, run the
   tests, show the diff. It never commits or pushes.
 
+## Azure DevOps extension (Milestone 3)
+
+A private extension (`extension/`, built to a `.vsix`, uploaded to the server's own extension gallery) adds an **AI Scan** tab
+to pull requests (F34, F35) and a **PrScan** hub under Repos (F36).
+
+- **How the tab gets data.** PrScan pages are not framed (`frame-ancestors 'none'`, Entra refuses to be framed, `__Host-`
+  cookies are not sent cross-site). The extension calls a small JSON API on PrScan with the signed-in user's Azure DevOps token
+  from `SDK.getAccessToken()`. The extension app token (`getAppToken()`) is not used: it needs a signing secret that may not
+  exist on-prem.
+- **`AdoUser` scheme, only on `/api/ext/*`.** Cookie and PAT never authenticate there, and the `AdoUser` scheme is accepted
+  nowhere else. PrScan checks the token by calling `{CollectionUrl}/_apis/connectionData` with it, and checks access to a PR or
+  repository by reading it from Azure DevOps with the same token (200 means the person may see PrScan's results for it). The
+  token goes only to the CollectionUrl host through the existing host-guarded client; it is never logged or stored. Results of
+  both checks are cached by the token's SHA-256 for 5 minutes. Setup mode answers 503. Rate limited per token.
+  On-prem identities are Active Directory accounts, not Entra object ids, so they are not mapped to the users table; audit
+  entries name the Azure DevOps `uniqueName`.
+- **CORS.** Exact allowed origins from `PrScan:Extension:AllowedOrigins` (default: the origin of CollectionUrl), no
+  credentials, only `Authorization` and `Content-Type`, only GET and POST.
+- **API (JSON).**
+  - `GET /api/ext/pr?repositoryId={guid}&pullRequestId={n}`: `{ enabled, scan: { id, status, result, commit, finishedAt,
+    reportUrl } | null, openCount, bySeverity: {critical,high,medium,low}, findings: [ { id, severity, category, source, file,
+    line, title, explanation, suggestion } ] (open, at most 100, text capped), reportOnlyCount }`. Same query and notion of
+    "open" as the MCP tools.
+  - `GET /api/ext/repo?repositoryId={guid}`: `{ enabled, scans: [ { id, pullRequestId, title, status, result, finishedAt,
+    reportUrl } ] }` (latest 50, only PRs the person can read are not filtered further: reading the repository is enough).
+  - Rescan from the tab (F35): the tab shows a **Re-scan** button that opens the PrScan report, where the Reviewer role is
+    checked. Letting anyone who can read the PR in Azure DevOps rescan directly is left to the user to decide.
+- **Extension.** Plain TypeScript and DOM, the only runtime dependency is `azure-devops-extension-sdk`; themed with ADO's
+  variables; all finding text set with `textContent`; the report link is used only when it is https and starts with the
+  configured PrScan URL; a meta CSP limits `connect-src` to PrScan. The PrScan URL is set when the `.vsix` is built, and the
+  version is bumped on every build because the gallery refuses the same version twice.
+
 ## Security review (2026-12-18, ASVS level 2)
 
 Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:
