@@ -11,10 +11,10 @@ Technical details are in [DESIGN.md](DESIGN.md).
 | Stage | Content | Features | State |
 |---|---|---|---|
 | A | Scan engine: queue, Azure DevOps, Git, AI providers, comments, status | F1-F23, F30-F32, F54-F58 | Done, tested on simulated servers only |
-| A2 | Smart scan, built-in scanners, quality and slop rules, AI extras | F59-F76, F80-F84 | In progress |
-| B | Sign-in, roles, web pages, IIS install | F24-F29, F33, F51-F53, F77-F79 | |
-| C | First run on the real server, in trial mode | Checklist below | |
-| M2 | MCP server and `/fix-pr` | F43-F50 | |
+| A2 | Smart scan, built-in scanners, quality and slop rules, AI extras | F59-F76, F80-F84 | Done, tested on simulated servers only |
+| B | Sign-in, roles, web pages, IIS install, setup wizard | F24-F29, F33, F51-F53, F77-F79 | Done except F24 and F33, which need the real server and Windows |
+| C | First run on the real server, in trial mode | Checklist below | Waiting for the server |
+| M2 | MCP server and `/fix-pr` | F43-F50 | Done, checked with Claude Code against a local app |
 | M3 | Azure DevOps extension | F34-F37 | built 2026-12-18, not yet run in Azure DevOps |
 | M4 | Later | F38-F42 | |
 
@@ -75,7 +75,7 @@ A feature is ticked only after its code is reviewed and its tests pass.
 - [x] F21 Comment threads are resolved when the finding is fixed
 - [x] F22 A thread closed by a person as "won't fix" or "by design" stays closed and stops counting in the gate
 - [x] F23 Results for an outdated commit are never posted
-- [ ] F24 Merge blocking through a required-status branch policy (set in Azure DevOps)
+- [ ] F24 Merge blocking through a required-status branch policy (set in Azure DevOps; steps in deploy/DEPLOY-IIS.md section 6, done on the real server)
 
 **Web app**
 - [x] F25 Report page: result, findings by severity, code snippets, skipped files, duration, token use
@@ -86,7 +86,7 @@ A feature is ticked only after its code is reviewed and its tests pass.
 - [x] F77 Repo settings page: enable, AI provider or built-in only, gate level, scanners on/off, quality gate,
   trial mode, draft PRs
 - [x] F78 Report separates built-in and AI findings, and lists rejected, waived, fixed and report-only findings
-- [ ] F79 Light and dark mode, works under an IIS sub-path
+- [x] F79 Light and dark mode (follows the system setting), works under an IIS sub-path (HardeningTests)
 
 **Roles**
 - [x] F51 Three roles, enforced on the server for every page and action
