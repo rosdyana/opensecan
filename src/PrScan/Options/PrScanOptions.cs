@@ -15,6 +15,8 @@ public sealed class PrScanOptions
     /// <summary>Development only: maps /dev-signin. Ignored (with a warning) in every other environment.</summary>
     public bool DevSignIn { get; set; }
     public ExtensionOptions Extension { get; set; } = new();
+    public SmtpOptions Smtp { get; set; } = new();
+    public NotifyOptions Notify { get; set; } = new();
 }
 
 public sealed class ExtensionOptions
@@ -126,4 +128,27 @@ public sealed class OsvOptions
     public int MaxUncompressedMegabytes { get; set; } = 16384;
     public int MaxArchiveEntries { get; set; } = 2_000_000;
     public int MaxParallelChecks { get; set; } = 8;
+}
+
+public sealed class SmtpOptions
+{
+    public static readonly string[] Securities = ["StartTls", "SslOnConnect", "None"];
+
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 587;
+    /// <summary>StartTls, SslOnConnect or None. None is only accepted for a loopback host unless AllowInsecureNone is set.</summary>
+    public string Security { get; set; } = "StartTls";
+    public bool AllowInsecureNone { get; set; }
+    public string User { get; set; } = "";
+    public string Password { get; set; } = "";
+    public string From { get; set; } = "";
+    public bool Configured => Host.Length > 0 && From.Length > 0;
+}
+
+public sealed class NotifyOptions
+{
+    /// <summary>Test-only: accept an http webhook URL when the host is loopback. Leave off in production.</summary>
+    public bool AllowHttpLoopbackWebhook { get; set; }
+    public int RetryBaseDelayMs { get; set; } = 2000;
+    public int TimeoutSeconds { get; set; } = 10;
 }

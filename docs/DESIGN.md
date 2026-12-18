@@ -480,6 +480,35 @@ F42 `007_notifications.sql`. F38 needs no table.
   retries; failures logged and shown on Admin, Health, and never block a scan. Message: repo, PR title and link, result,
   counts, report link; no finding text (it may contain code). A "Send test" button per repo.
 
+**F42 built (2026-12-18).** Where it differs from or adds to the bullet above:
+- **MailKit 5.1.1** (pinned centrally, exact) instead of `System.Net.Mail.SmtpClient`, which Microsoft marks as not recommended for new
+  development. `dotnet list package --vulnerable --include-transitive` is clean with it. The server certificate is checked against the
+  Windows store with the library defaults; there is no bypass. Security is `StartTls` (default), `SslOnConnect` or `None`; `None` is
+  accepted only for a loopback host unless `PrScan:Smtp:AllowInsecureNone` (a checkbox in Admin, Settings) is set. Config keys: `PrScan:Smtp:*`.
+- **A stored SMTP password is used only for the host and user it was entered for** (same rule as the Azure DevOps token): the form and the
+  "Send test email" button ask for it again when either changed, so the button cannot send the stored password to another server.
+- **Teams format.** From Microsoft Learn, "Create incoming webhooks with Workflows for Microsoft Teams" (learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook,
+  fetched 2026-12-18): POST JSON `{"type":"message","attachments":[{"contentType":"application/vnd.microsoft.card.adaptive","contentUrl":null,"content":{AdaptiveCard}}]}`;
+  message limit 28 KB (PrScan refuses to send more than 27,000 bytes). The card is Adaptive Card 1.2 with a title line, a FactSet (repository,
+  pull request, open findings by severity) and Action.OpenUrl buttons for the report and the pull request. The PR title goes through the
+  markdown sanitizer (links, HTML, mentions neutralized) and is cut at 200 characters; emails are plain text, never HTML.
+- **Webhook URL rules.** https only (an http URL is accepted for a loopback host only with `PrScan:Notify:AllowHttpLoopbackWebhook`, which exists
+  for tests); no user info; no redirects are followed; 10 s timeout (`PrScan:Notify:TimeoutSeconds`); the answer is read up to 8 KB and discarded.
+  A plain `HttpClient`, not `IHttpClientFactory`, so no handler logs the URL (it carries a signature).
+- **Flow.** `ScanProcessor` calls `Notifier.ScanEnded(scanId)` after a scan has a gate result (after publishing, also when publishing failed) and
+  when it ends in an error; that is a non-blocking `TryWrite` on a bounded in-process channel (1,000; extra writes are dropped and logged).
+  `NotificationHost` reads it and `NotificationSender` decides the event, builds one message and sends per channel, 3 attempts with
+  backoff (2 s, 4 s; `PrScan:Notify:RetryBaseDelayMs`). Superseded and outdated scans never notify. "Passed after failing" means the previous
+  finished scan of the same PR has status failed (a previous error does not count). Trial-mode scans notify like others (their gate result
+  is real; the message says the PR status was not failed). The queue is not persisted: a restart loses messages that were still queued.
+- **Dedupe** is the primary key `(scan_id, channel)` in `notify_sent`, claimed before sending, so a scan notifies a channel at most once, also
+  after a re-publish. A crash between claim and send loses that one message (chosen over sending twice).
+- **Tables** (migration 007): `repo_notify` (recipients, the Teams URL protected with Data Protection purpose `PrScan.Notifications.Teams.v1`,
+  three toggles), `notify_sent`, `notify_status` (last outcome per repo and channel, shown on Admin, Health; messages hold no secret, only a
+  fixed phrase such as "the webhook answered HTTP 500" or "the SMTP server answered 451"). Audit actions: `repo-notify` (counts, toggles, and
+  Teams "set/replaced/cleared", never the URL) and `repo-notify-test`; SMTP changes are audited as `settings-change` with key names only.
+- "Send test" on the repository page sends to the saved settings, never to what is typed in the form, and records its outcome like a real one.
+
 ## Security review (2026-12-18, ASVS level 2)
 
 Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:

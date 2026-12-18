@@ -1,0 +1,53 @@
+@model PrScan.Pages.Admin.Repos.EditModel
+<h2 id="notify">Notifications</h2>
+<p class="muted">Tell people when a scan of this repository ends in the chosen way. The message names the repository, the pull request, the result, the number of open findings by severity and a link to the report. It never contains finding text. Email needs the SMTP settings in Admin, Settings.</p>
+@if (Model.NotifySaved)
+{
+  <p class="notice" role="status">Notification settings saved.</p>
+}
+@if (Model.NotifyErrors.Count > 0)
+{
+  <div class="notice error" role="alert">
+    <ul>
+      @foreach (var e in Model.NotifyErrors) { <li>@e</li> }
+    </ul>
+  </div>
+}
+@foreach (var t in Model.NotifyTest)
+{
+  <p class="notice @(t.Ok ? "" : "error")" role="status">@(t.Channel == "email" ? "Email" : "Teams"): @(t.Ok ? "the test message was sent." : "the test failed: " + t.Message + ".")</p>
+}
+<form method="post" class="stack">
+  <label>Email addresses (up to @PrScan.Notifications.Addresses.MaxRecipients, one per line or separated by commas)
+    <textarea name="Notify.Emails" rows="3" autocomplete="off">@Model.Notify.Emails</textarea>
+  </label>
+  <label>Teams webhook URL (Workflows, https) @(Model.NotifyCurrent.HasTeams ? "(set; type a new one to replace it)" : "(not set)")
+    <input type="password" name="Notify.TeamsUrl" value="" autocomplete="off">
+  </label>
+  @if (Model.NotifyCurrent.HasTeams)
+  {
+    <label class="check"><input type="checkbox" name="Notify.ClearTeams" value="true"> Remove the stored Teams webhook URL</label>
+  }
+  <fieldset>
+    <legend>Send a message when</legend>
+    <label class="check">
+      <input type="checkbox" name="Notify.OnGateFailed" value="true" checked="@Model.Notify.OnGateFailed">
+      <input type="hidden" name="Notify.OnGateFailed" value="false">
+      the gate fails
+    </label>
+    <label class="check">
+      <input type="checkbox" name="Notify.OnScanError" value="true" checked="@Model.Notify.OnScanError">
+      <input type="hidden" name="Notify.OnScanError" value="false">
+      a scan ends with an error
+    </label>
+    <label class="check">
+      <input type="checkbox" name="Notify.OnPassedAfterFailing" value="true" checked="@Model.Notify.OnPassedAfterFailing">
+      <input type="hidden" name="Notify.OnPassedAfterFailing" value="false">
+      a pull request passes after its last scan failed
+    </label>
+  </fieldset>
+  <p>
+    <button type="submit" asp-page-handler="Notify">Save notification settings</button>
+    <button type="submit" asp-page-handler="TestNotify">Send test (uses the saved settings)</button>
+  </p>
+</form>

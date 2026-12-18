@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using PrScan.Auth;
 using PrScan.Data;
 using PrScan.Dependencies;
+using PrScan.Notifications;
 using PrScan.Options;
 using PrScan.Scanning;
 
@@ -12,11 +13,17 @@ namespace PrScan.Pages.Admin;
 
 /// <summary>Runs the live checks when the page is opened: Azure DevOps, Git, queue, worker, AI providers and the vulnerability databases.</summary>
 [Authorize(Policy = Roles.AdminPolicy)]
-public sealed class HealthModel(HealthService health, OsvUpdateTrigger osv, AuditStore audit, IOptions<PrScanOptions> options) : PageModel
+public sealed class HealthModel(HealthService health, OsvUpdateTrigger osv, AuditStore audit, IOptions<PrScanOptions> options, NotifyStore notifyStore) : PageModel
 {
     public List<HealthItem> Items { get; private set; } = [];
 
-    public async Task OnGetAsync(CancellationToken ct) => Items = await health.CheckAsync(ct);
+    public List<NotifyStatusRow> Notifications { get; private set; } = [];
+
+    public async Task OnGetAsync(CancellationToken ct)
+    {
+        Items = await health.CheckAsync(ct);
+        Notifications = await notifyStore.ListStatusAsync(ct);
+    }
 
     /// <summary>Starts the update in the background. Without Enabled or a local folder the source would be the internet, so it is refused.</summary>
     public async Task<IActionResult> OnPostUpdateAsync(CancellationToken ct)

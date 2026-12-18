@@ -192,7 +192,11 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - [ ] F39 Mark as false positive, remembered for that repo
 - [ ] F40 Trends per repo: findings, pass rate, token cost
 - [ ] F41 Reply to a comment to ask the AI about a finding
-- [ ] F42 Email or Teams notification
+- [x] F42 Email or Teams notification (built; not yet run against a real relay or Teams)
+  - Trial checks on the real server: the SMTP relay (port, security, whether it needs a login, that the from address is accepted and
+    that its certificate is trusted by Windows); "Send test email" and a real gate failure arriving in an inbox; a Teams Workflows
+    webhook created from "Post to a channel when a webhook request is received": that "Send test" shows the card in the channel, that
+    the outbound https from the server reaches `*.logic.azure.com` or the host the URL names; the card looks right on desktop and phone
 
 ### Ideas, not planned yet
 - Licence check for libraries (the other half of what WhiteSource does)

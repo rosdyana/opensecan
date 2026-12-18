@@ -4,6 +4,7 @@ using PrScan.Ai;
 using PrScan.Data;
 using PrScan.Dependencies;
 using PrScan.Git;
+using PrScan.Notifications;
 using PrScan.Options;
 using PrScan.Scanners;
 using PrScan.Scanning;
@@ -75,6 +76,10 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<BotIdentity>();
         s.AddSingleton<ThreadSync>();
         s.AddSingleton<ScanPublisher>();
+        s.AddSingleton<Notifier>();
+        s.AddSingleton<NotifyStore>();
+        s.AddSingleton<NotificationSender>();
+        s.AddHostedService<NotificationHost>();
         s.AddSingleton<ScanProcessor>();
         s.AddSingleton<ScanQueue>();
         s.AddSingleton<GateRefresher>();
