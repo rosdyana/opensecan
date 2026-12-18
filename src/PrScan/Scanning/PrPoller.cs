@@ -5,7 +5,7 @@ using PrScan.Options;
 
 namespace PrScan.Scanning;
 
-public sealed class PrPoller(RepoStore repos, IAdoClient ado, PrIntake intake, ILogger<PrPoller> log)
+public sealed class PrPoller(RepoStore repos, IAdoClient ado, PrIntake intake, AskQueue ask, ILogger<PrPoller> log)
 {
     public async Task PollOnceAsync(CancellationToken ct)
     {
@@ -14,7 +14,10 @@ public sealed class PrPoller(RepoStore repos, IAdoClient ado, PrIntake intake, I
             try
             {
                 foreach (var pr in await ado.ListActivePullRequestsAsync(repo.Id, ct))
+                {
                     await intake.HandleAsync(repo, pr, "poll", ct);
+                    ask.Enqueue(repo.Id, pr.PullRequestId); // fallback for a missed "commented on" hook; the worker looks for /ask comments
+                }
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {

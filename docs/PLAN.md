@@ -191,7 +191,15 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 - [x] F38 Per-repo rules file, read from the target branch so a PR cannot weaken its own rules
 - [x] F39 Mark as false positive, remembered for that repo
 - [x] F40 Trends per repo: findings, pass rate, token cost
-- [ ] F41 Reply to a comment to ask the AI about a finding
+- [x] F41 Reply to a comment to ask the AI about a finding (built; not yet run against a real Azure DevOps Server)
+  - Trial checks on the real server: the "Pull request commented on" hook arrives with the documented payload and is accepted
+    (202); a person's `/ask ...` reply in a finding thread is answered once, marked as AI-written, with no mention or link
+    that notifies anyone; the poller alone (hook switched off) answers within one poll; an edited comment does not give a
+    second answer; the bot's PAT can post a comment in the thread (Pull Request Threads read and write); the answer can
+    read code at the PR's latest commit (the bare repo fetch works from the ask worker); a repo with the built-in checks
+    only answers "AI is not enabled"; the 6th question in a thread gets the limit notice once. The queue is in memory: a
+    hook that arrives when the process does not hold the worker lock, or just before a restart, is lost, so with
+    `PollSeconds=0` such a question is never answered; keep polling on (check that a question is answered after a restart)
 - [x] F42 Email or Teams notification (built; not yet run against a real relay or Teams)
   - Trial checks on the real server: the SMTP relay (port, security, whether it needs a login, that the from address is accepted and
     that its certificate is trusted by Windows); "Send test email" and a real gate failure arriving in an inbox; a Teams Workflows

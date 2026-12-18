@@ -27,7 +27,7 @@ public sealed record AdoChangeItem(string? Path);
 
 public sealed record AdoChange(int? ChangeTrackingId, int? ChangeId, string? ChangeType, AdoChangeItem? Item);
 
-public sealed record AdoComment(int Id, string? Content, AdoIdentity? Author, string? CommentType, bool? IsDeleted);
+public sealed record AdoComment(int Id, string? Content, AdoIdentity? Author, string? CommentType, bool? IsDeleted, DateTimeOffset? PublishedDate = null);
 
 public sealed record AdoFilePos(int Line, int Offset);
 

@@ -498,6 +498,19 @@ F42 `007_notifications.sql`. F38 needs no table.
   read-only code tools at the PR's latest commit; the answer is sanitized like all model text and marked as AI-written.
   Limits: 5 answers per thread, 50 per repo per day, question at most 2,000 chars, one answer per comment id (idempotent).
   Repos without AI get a one-line reply saying AI is off. The comment text is untrusted data. Audited as "ask".
+  *Built (F41):* the hook event is `ms.vss-code.git-pullrequest-comment-event`; its payload keeps the repository and PR id
+  under `resource.pullRequest` (not `resource.repository`) and the text under `resource.comment`. The hook queues
+  (repo, PR) in memory when the comment starts with `/ask`, `AskWorker` (only the process holding the worker lock) re-reads
+  the threads and answers; the poller queues every active PR as the fallback (a PR without finding threads costs no
+  Azure DevOps call). Differences from the first plan: `ask_replies` is unique on (repo, PR, thread, comment), not on the
+  comment id alone, because comment ids are only unique inside a thread; tokens are two columns (input, output) plus
+  `kind` (answer, noai, limit, skipped, error). Only `answer` rows count against the limits. A limit notice is posted once
+  per thread and UTC day; further comments over the limit are recorded silently and never answered later. A failed answer
+  is recorded as `error` with one short reply and is not retried. Comments older than 24 h (by `publishedDate`; a comment without one is not answered) are ignored,
+  which also covers the poller after the feature is switched on. The model gets the finding, the question (cut at 2,000
+  chars, inside the random delimiter, any `<<<`/`>>>` broken) and the three read-only tools with at most 6 tool calls and
+  100,000 tokens, ends with `submit_answer`; the answer is redacted, cut at 3,000 chars and passed through
+  MarkdownSanitizer. The hook answers 202 like for the other events.
 - **F42 notifications.** Per repo: email addresses and/or a Teams incoming webhook (Workflows URL) and which events:
   gate failed (default on), scan error (default on), passed after failing (default off). SMTP settings (host, port,
   STARTTLS, user, password, from) in Admin, Settings, stored in the encrypted settings file like other secrets; Teams

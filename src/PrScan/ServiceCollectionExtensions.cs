@@ -41,6 +41,7 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<TrendStore>();
         s.AddSingleton<AuditStore>();
         s.AddSingleton<FalsePositiveStore>();
+        s.AddSingleton<AskStore>();
         s.AddSingleton<AccessTokenStore>();
 
         s.AddSingleton<IAdoClient>(sp =>
@@ -87,6 +88,8 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<GateRefresher>();
         s.AddSingleton<PrIntake>();
         s.AddSingleton<PrPoller>();
+        s.AddSingleton<AskQueue>();
+        s.AddSingleton<AskService>();
         s.AddSingleton<RetentionCleanup>();
         s.AddSingleton<HealthService>();
         s.AddSingleton<WorkerLock>();
@@ -95,6 +98,7 @@ public static class ServiceCollectionExtensions
         s.AddHostedService<StartupWarnings>();
         s.AddHostedService<ScanWorker>();
         s.AddHostedService<PollerService>();
+        s.AddHostedService<AskWorker>();
         s.AddHostedService<RetentionService>();
         s.AddDependencyScanning();
         return s;

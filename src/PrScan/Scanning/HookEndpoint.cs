@@ -12,12 +12,13 @@ public static class HookEndpoint
 {
     public const string Path = "/hooks/azure-devops";
     public const string RateLimitPolicy = "hook";
+    public const string CommentEvent = "ms.vss-code.git-pullrequest-comment-event";
     private const int MaxBody = 1024 * 1024;
 
     public static void Map(IEndpointRouteBuilder app) =>
         app.MapPost(Path, HandleAsync).AllowAnonymous().RequireRateLimiting(RateLimitPolicy);
 
-    private static async Task<IResult> HandleAsync(HttpContext ctx, IOptions<PrScanOptions> options, PrIntake intake, ILoggerFactory lf)
+    private static async Task<IResult> HandleAsync(HttpContext ctx, IOptions<PrScanOptions> options, PrIntake intake, AskQueue ask, ILoggerFactory lf)
     {
         if (!Authorized(ctx.Request.Headers.Authorization.ToString(), options.Value.Ado))
         {
@@ -48,6 +49,10 @@ public static class HookEndpoint
 
         using (doc)
         {
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("eventType", out var et)
+                && et.ValueKind == JsonValueKind.String && et.GetString() == CommentEvent)
+                return HandleComment(doc.RootElement, ask);
+
             // Only the repository id and PR id are used; everything else in the payload is ignored.
             if (!doc.RootElement.TryGetProperty("resource", out var res) || res.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             string? repoId = res.TryGetProperty("repository", out var r) && r.ValueKind == JsonValueKind.Object
@@ -68,6 +73,26 @@ public static class HookEndpoint
                 lf.CreateLogger("Hook").LogWarning("hook handling failed: {Type}", e.GetType().Name);
             }
         }
+        return Results.Accepted();
+    }
+
+    /// <summary>
+    /// "Pull request commented on": the repository and PR are under resource.pullRequest, the text under resource.comment. Only
+    /// a "/ask" comment is queued, and only the ids are kept; the worker reads the thread again from Azure DevOps.
+    /// </summary>
+    private static IResult HandleComment(JsonElement root, AskQueue ask)
+    {
+        if (!root.TryGetProperty("resource", out var res) || res.ValueKind != JsonValueKind.Object
+            || !res.TryGetProperty("pullRequest", out var pr) || pr.ValueKind != JsonValueKind.Object
+            || !res.TryGetProperty("comment", out var comment) || comment.ValueKind != JsonValueKind.Object)
+            return Results.BadRequest();
+        string? repoId = pr.TryGetProperty("repository", out var r) && r.ValueKind == JsonValueKind.Object
+            && r.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        if (repoId is null || !PathRules.IsSafeRepoId(repoId)
+            || !pr.TryGetProperty("pullRequestId", out var pe) || !pe.TryGetInt32(out var prId) || prId < 1)
+            return Results.BadRequest();
+        var content = comment.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+        if (AskService.QuestionOf(content) is not null) ask.Enqueue(repoId, prId);
         return Results.Accepted();
     }
 
