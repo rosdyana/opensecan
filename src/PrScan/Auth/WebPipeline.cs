@@ -26,7 +26,7 @@ public static class WebPipeline
                 await next();
                 return;
             }
-            if (p.StartsWithSegments("/hooks") || p.StartsWithSegments("/mcp"))
+            if (p.StartsWithSegments("/hooks") || p.StartsWithSegments("/mcp") || p.StartsWithSegments(ExtApi.Path))
             {
                 ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                 return;
@@ -34,9 +34,11 @@ public static class WebPipeline
             ctx.Response.Redirect(ctx.Request.PathBase + "/setup");
         });
         // Friendly pages for 403/404/400 on the web pages; the hook and the liveness check keep their bare responses.
-        app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz") && !c.Request.Path.StartsWithSegments("/mcp"),
+        app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz") && !c.Request.Path.StartsWithSegments("/mcp")
+            && !c.Request.Path.StartsWithSegments(ExtApi.Path),
             b => b.UseStatusCodePagesWithReExecute("/status/{0}"));
         app.UseRouting();
+        app.UseCors(); // answers preflight requests of /api/ext before authentication; only endpoints with the "ext" policy get CORS headers
         app.UseRateLimiter();
         app.UseAuthentication(); // also answers the sign-in callback
         app.Use(async (ctx, next) =>
@@ -61,6 +63,7 @@ public static class WebPipeline
             return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
         }).AllowAnonymous();
         // Personal access token only: the Mcp policy names the Pat scheme, so the cookie never authenticates this endpoint.
+        ExtApi.Map(app);
         app.MapMcp("/mcp").RequireAuthorization(Roles.McpPolicy);
         app.MapRazorPages();
 

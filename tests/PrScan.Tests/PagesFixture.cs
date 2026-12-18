@@ -89,7 +89,7 @@ public sealed class PagesFixture : IAsyncDisposable
     public string EvilRepoId = "99999999-9999-4999-8999-999999999999";
 
     public static async Task<PagesFixture> CreateAsync(string environment = "Production", bool devSignIn = false, bool entra = true,
-        string? collectionUrl = null, bool fakeOidc = true, string? pathBase = null, bool adoThrows = false, Dictionary<string, string?>? extraConfig = null)
+        string? collectionUrl = null, bool fakeOidc = true, string? pathBase = null, bool adoThrows = false, Dictionary<string, string?>? extraConfig = null, Action<IServiceCollection>? configureServices = null)
     {
         var f = new PagesFixture { H = await Harness.CreateAsync(standardRepo: false), Oidc = await FakeOidc.CreateAsync(), Env = environment };
         f.H.Ado.SourceCommit = new string('a', 40);
@@ -133,6 +133,7 @@ public sealed class PagesFixture : IAsyncDisposable
                 s.RemoveAll<IGitRemoteResolver>();
                 s.AddSingleton<IGitRemoteResolver>(new LocalResolver(() => f.H.Git.GitDir));
                 foreach (var d in s.Where(d => d.ImplementationType == typeof(ScanWorker) || d.ImplementationType == typeof(PollerService)).ToList()) s.Remove(d);
+                configureServices?.Invoke(s);
                 if (pathBase is not null) s.AddTransient<IStartupFilter>(_ => new PathBaseFilter(pathBase));
                 if (adoThrows) { s.RemoveAll<IAdoClient>(); s.AddSingleton(System.Reflection.DispatchProxy.Create<IAdoClient, ThrowingProxy>()); }
                 if (fakeOidc)

@@ -38,7 +38,8 @@ public static class WebExtensions
         s.AddSingleton<IValidateOptions<PrScanOptions>>(new EntraOptionsValidator(env));
         s.AddSingleton<WebQueries>();
         s.AddSingleton<UserProvisioning>();
-        s.AddAuthorization(Roles.AddPolicies);
+        s.AddAuthorization(o => { Roles.AddPolicies(o); ExtApi.AddPolicies(o); });
+        s.AddSingleton<AdoUserVerifier>();
 
         s.AddAuthentication(o =>
             {
@@ -46,6 +47,7 @@ public static class WebExtensions
                 o.DefaultChallengeScheme = CookieScheme; // anonymous users go to /signin, the only place that starts the OIDC flow
             })
             .AddScheme<AuthenticationSchemeOptions, PatHandler>(PatHandler.SchemeName, null)
+            .AddScheme<AuthenticationSchemeOptions, AdoUserHandler>(AdoUserHandler.SchemeName, null)
             .AddCookie(CookieScheme, o =>
             {
                 o.Cookie.Name = "__Host-prscan";
@@ -175,7 +177,16 @@ public static class WebExtensions
                     Window = TimeSpan.FromMinutes(1),
                     QueueLimit = 0,
                 }));
+            ExtApi.AddRateLimit(o);
         });
+
+        s.AddCors();
+        s.AddOptions<Microsoft.AspNetCore.Cors.Infrastructure.CorsOptions>().Configure<IOptions<PrScanOptions>>((c, po) =>
+            c.AddPolicy(ExtApi.CorsPolicy, b => b
+                .WithOrigins(po.Value.Extension.EffectiveOrigins(po.Value.Ado))
+                .WithMethods("GET", "POST")
+                .WithHeaders("Authorization", "Content-Type")
+                .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
 
         s.AddAntiforgery(o =>
         {

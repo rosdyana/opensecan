@@ -47,6 +47,13 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
         Need(s.SizeMaxNesting >= 2, "PrScan:Scan:SizeMaxNesting must be at least 2");
         Need(s.SizeDuplicateLines >= 4, "PrScan:Scan:SizeDuplicateLines must be at least 4");
 
+        foreach (var origin in o.Extension.AllowedOrigins ?? [])
+        {
+            var ok = Abs(origin, out var ou) && (ou.Scheme == Uri.UriSchemeHttps || (ou.Scheme == Uri.UriSchemeHttp && ou.IsLoopback))
+                && ou.UserInfo.Length == 0 && string.Equals(ou.GetLeftPart(UriPartial.Authority), origin, StringComparison.OrdinalIgnoreCase);
+            Need(ok, "PrScan:Extension:AllowedOrigins entries must be an https origin such as https://tfs.example.com (no path, no trailing slash; http only for localhost)");
+        }
+
         ValidateOsv(o.Osv, Need, (string? x, out Uri u) => Abs(x, out u));
 
         // No provider at all is allowed ("No AI": the built-in scanners still run); with providers a default must be named.

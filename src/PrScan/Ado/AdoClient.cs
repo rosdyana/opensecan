@@ -40,6 +40,23 @@ public sealed class AdoClient : IAdoClient
         return http;
     }
 
+    /// <summary>
+    /// A client for calls made with a signed-in person's own token (the extension API): same host guard and no redirects, but no
+    /// default credentials, a 10 s timeout, and the caller sets the Authorization header on each request.
+    /// </summary>
+    public static HttpClient CreateUserHttpClient(AdoOptions o, HttpMessageHandler? inner = null)
+    {
+        var handler = inner ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
+        var collection = new Uri(o.CollectionUrl.TrimEnd('/') + "/");
+        var http = new HttpClient(new HostGuardHandler(collection, handler), disposeHandler: true)
+        {
+            BaseAddress = collection,
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return http;
+    }
+
     // ---- reads -------------------------------------------------------------------------------------------------
 
     public async Task<AdoIdentity> GetSelfAsync(CancellationToken ct)
@@ -183,7 +200,7 @@ public sealed class AdoClient : IAdoClient
     }
 
     /// <summary>Refuses any request that is not for the collection host, so the PAT cannot go elsewhere.</summary>
-    private sealed class HostGuardHandler(Uri collection, HttpMessageHandler inner) : DelegatingHandler(inner)
+    internal sealed class HostGuardHandler(Uri collection, HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
