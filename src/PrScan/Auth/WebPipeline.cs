@@ -16,7 +16,7 @@ public static class WebPipeline
             OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "public, max-age=3600",
         });
         // Friendly pages for 403/404/400 on the web pages; the hook and the liveness check keep their bare responses.
-        app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz"),
+        app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz") && !c.Request.Path.StartsWithSegments("/mcp"),
             b => b.UseStatusCodePagesWithReExecute("/status/{0}"));
         app.UseRouting();
         app.UseRateLimiter();
@@ -42,6 +42,8 @@ public static class WebPipeline
             c.Response.Headers.Allow = "POST";
             return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
         }).AllowAnonymous();
+        // Personal access token only: the Mcp policy names the Pat scheme, so the cookie never authenticates this endpoint.
+        app.MapMcp("/mcp").RequireAuthorization(Roles.McpPolicy);
         app.MapRazorPages();
 
         var devSignIn = app.Services.GetRequiredService<IOptions<PrScanOptions>>().Value.DevSignIn;

@@ -1,0 +1,40 @@
+@page "/admin/tokens"
+@model PrScan.Pages.Admin.TokensModel
+@{
+    ViewData["Title"] = "All access tokens";
+}
+<h1>All access tokens</h1>
+@if (Model.Rows.Count == 0)
+{
+  <p>No tokens.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">All access tokens</caption>
+    <thead><tr><th scope="col">Owner</th><th scope="col">Name</th><th scope="col">Roles</th><th scope="col">Created (UTC)</th><th scope="col">Expires (UTC)</th><th scope="col">Last used (UTC)</th><th scope="col">State</th><th scope="col"></th></tr></thead>
+    <tbody>
+      @foreach (var t in Model.Rows)
+      {
+        var state = t.State(Model.Now);
+        <tr>
+          <td class="wrap">@t.OwnerName</td>
+          <td class="wrap">@t.Name</td>
+          <td>@t.Roles</td>
+          <td>@Fmt.Time(t.Created)</td>
+          <td>@Fmt.Time(t.Expires)</td>
+          <td>@(t.LastUsed is null ? "never" : Fmt.Time(t.LastUsed))</td>
+          <td>@state</td>
+          <td>
+            @if (state == "active")
+            {
+              <form method="post" asp-page-handler="Revoke" asp-route-id="@t.Id"><button type="submit">Revoke</button></form>
+            }
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}

@@ -24,6 +24,7 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<ScanStore>();
         s.AddSingleton<FindingStore>();
         s.AddSingleton<AuditStore>();
+        s.AddSingleton<AccessTokenStore>();
 
         s.AddSingleton<IAdoClient>(sp =>
         {

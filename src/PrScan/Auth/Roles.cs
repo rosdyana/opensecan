@@ -12,6 +12,8 @@ public static class Roles
     public static readonly string[] All = [Viewer, Reviewer, Admin];
 
     public const string ViewPolicy = "View", ReviewPolicy = "Review", AdminPolicy = "Admin";
+    /// <summary>The /mcp endpoint: personal access token only (never the cookie), View role.</summary>
+    public const string McpPolicy = "Mcp";
 
     public static bool InAny(this ClaimsPrincipal user, params string[] roles) =>
         user.Claims.Any(c => c.Type == RoleClaim && roles.Contains(c.Value, StringComparer.Ordinal));
@@ -28,6 +30,10 @@ public static class Roles
     public static string AuditActor(this ClaimsPrincipal user) =>
         user.FindFirstValue("oid") is { Length: > 0 } oid ? $"{user.Actor()} ({oid})" : user.Actor();
 
+    /// <summary>Stable owner key of a person for tokens: the Entra object id, else the subject, else the name.</summary>
+    public static string OwnerId(this ClaimsPrincipal user) =>
+        user.FindFirstValue("oid") is { Length: > 0 } oid ? oid : user.FindFirstValue("sub") is { Length: > 0 } sub ? sub : user.Actor();
+
     /// <summary>Highest role first, for display.</summary>
     public static string RoleLabel(this ClaimsPrincipal user) =>
         user.IsAdmin() ? Admin : user.CanReview() ? Reviewer : user.CanView() ? Viewer : "none";
@@ -38,6 +44,7 @@ public static class Roles
         o.AddPolicy(ViewPolicy, p => p.RequireAuthenticatedUser().RequireAssertion(c => c.User.CanView()));
         o.AddPolicy(ReviewPolicy, p => p.RequireAuthenticatedUser().RequireAssertion(c => c.User.CanReview()));
         o.AddPolicy(AdminPolicy, p => p.RequireAuthenticatedUser().RequireAssertion(c => c.User.IsAdmin()));
+        o.AddPolicy(McpPolicy, p => p.AddAuthenticationSchemes(PatHandler.SchemeName).RequireAuthenticatedUser().RequireAssertion(c => c.User.CanView()));
         o.FallbackPolicy = o.GetPolicy(ViewPolicy);
     }
 }
