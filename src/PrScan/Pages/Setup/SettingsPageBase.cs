@@ -10,6 +10,7 @@ namespace PrScan.Pages.Setup;
 /// The Entra, AI provider and Azure DevOps forms, shared by the wizard steps (/setup/ai, /setup/ado) and /admin/settings.
 /// Secrets are write-only: the forms never carry a stored secret, and a blank field keeps it. Every save restarts the app.
 /// </summary>
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Roles.AdminPolicy)]
 public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probes) : PageModel
 {
     [BindProperty] public EntraForm Entra { get; set; } = new();

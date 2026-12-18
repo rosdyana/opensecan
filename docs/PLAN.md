@@ -90,7 +90,7 @@ A feature is ticked only after its code is reviewed and its tests pass.
 
 **Roles**
 - [x] F51 Three roles, enforced on the server for every page and action
-- [x] F52 Roles come from Entra app roles, so access is managed in Entra; no role means no access
+- [x] F52 Roles are kept in PrScan (users table, managed under Admin, Users); a new person is a Viewer. Entra app roles are no longer used (see DESIGN.md, setup wizard)
 - [x] F53 Audit log: sign-ins, re-scans, settings changes
 
 | Action | Viewer | Reviewer | Admin |
@@ -228,7 +228,7 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 5. IIS server can reach the Foundry endpoint over HTTPS
 6. Foundry deployment name, and whether it is Hosted on Azure
 7. Strata: base URL, model name, context size, and that tool calling works
-8. Entra app registration with the three app roles, and HTTPS from the server to login.microsoftonline.com
+8. Entra app registration (redirect URI and client secret only, no app roles), and HTTPS from the server to login.microsoftonline.com
 9. HTTPS from the server to osv-vulnerabilities.storage.googleapis.com; otherwise import the database from a file
 10. Foundry and Strata results on the same real PRs, before making the status required
 

@@ -353,6 +353,21 @@ entered in the browser after install, and can be changed later by an Admin under
   table on every request (small cache, a few seconds), so a change applies at once, to the cookie and to personal access tokens
   (a token uses its owner's current role, not a snapshot; a disabled owner's tokens stop working). Changes are audited.
 
+### Built (2026-12-18) and where it differs from the plan above
+
+- **Loading.** `SettingsFile.AddProtectedSettings` is called in `Program.cs` right after `Build()`, not before: a test host adds its own
+  configuration late, so the data directory is only known then. Nothing reads the options before that line. Same effect, still the last source.
+- **Setup cookie.** It is `SameSite=Strict`, so the browser does not send it on the return from Microsoft. `/signin` (a same-site request) checks it and
+  puts a flag into the protected OIDC state; `OnTokenValidated` reads the flag (or the cookie, if present). The first Admin is made by one
+  guarded SQL statement (`UserStore.SignInAsync`), the last-Admin rule by guarded `UPDATE`s.
+- **Empty is valid.** An entirely empty Entra section means setup mode; half filled or mistyped still stops startup (so a typo cannot drop a running
+  app back into setup and write a new code). An empty Azure DevOps section and zero providers (with no default) are valid; worker, poller and
+  retention stay idle until Azure DevOps is entered, the OSV updater until sign-in is configured. The hook refuses empty credentials.
+- **Setup code** is also written when sign-in is configured but no Admin exists (an older install, or a restart before anyone signed in).
+- **Limits.** A provider defined in appsettings or the environment cannot be removed from the browser (the store only overrides). Every save restarts.
+- **Roles.** `OnValidatePrincipal` and the PAT handler read the user row through a 5 s cache that every write clears. `roles` claims from Entra are dropped.
+- **Seams for the other pieces.** `ISetupProbes` (default `NotAvailableSetupProbes`), `IAppRestarter` (default stops the host after 1.5 s).
+
 ## MCP server (Milestone 2)
 
 `/mcp` in the same app, MCP Streamable HTTP through the official C# SDK (`ModelContextProtocol.AspNetCore` 2.4.1), stateless (no
