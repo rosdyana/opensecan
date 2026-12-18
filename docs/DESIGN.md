@@ -316,6 +316,38 @@ Over a limit: "not checked" in the report and summary, never silent.
 - A finding that returns after the bot fixed it does not use up the single reopen after a person's "resolved".
 - The last reply key is stored on the finding, so a deleted reply is not posted again.
 
+## MCP server (Milestone 2)
+
+`/mcp` in the same app, MCP Streamable HTTP through the official C# SDK (`ModelContextProtocol.AspNetCore` 2.4.1), stateless (no
+session affinity, fits IIS and app pool recycles). Tools only: no resources, prompts or sampling. Works under a PathBase.
+
+- **Auth.** `/mcp` accepts only the `Pat` bearer scheme (`Authorization: Bearer prscan_...`). The cookie scheme never
+  authenticates it, so a browser session cannot be used through CSRF. A missing or bad token gets a plain 401 with no OAuth
+  metadata, so clients do not start an OAuth flow.
+- **Personal access tokens (F47).** `prscan_` plus 32 random bytes in base64url, shown once. Stored as SHA-256 (enough for a
+  high-entropy secret) and looked up by hash; owner oid and name, the roles the owner had at creation, name, created, expiry
+  (default 30 days, max 90), last used, revoked. `/tokens`: create, list own, revoke own (View role). Admins see and revoke all
+  tokens. Create and revoke are audited. Tokens of a person removed from an Entra role keep the old roles until they expire or are
+  revoked (accepted; short expiry is the mitigation). The secrets scanner knows the `prscan_` format.
+- **Tools.**
+  - `find_pull_request(remote_url, branch)` (F43): the remote (https, ssh, `user@` host, `DefaultCollection`, `_git/Repo`) is
+    parsed into project and repo and matched against the repos table only; no URL from the client is ever fetched. The branch
+    must pass `PathRules.IsSafeRef`; active PRs come from the existing host-guarded `AdoClient` by repo id.
+  - `get_pull_request_findings(repository, pr_id, page)` (F44): latest scan result, status, scanned commit, open findings
+    (built-in and AI; not waived, fixed or rejected), file, line, severity, explanation, suggested fix. At most 50 per page,
+    each text field capped.
+  - `get_finding(finding_id)` (F45): one finding in full, with its snippet and state.
+  - `request_rescan(repository, pr_id)` and `get_scan_progress(scan_id)` (F46): the rescan goes through `PrIntake.RescanAsync`,
+    the same path as the web page: Reviewer role, nothing new while a scan is queued or running, audited with the token owner
+    as actor.
+- **Untrusted text.** Finding text comes from PR content and model output. Tool descriptions say so, and the text is returned
+  inside clear delimiters, marked as data to check against the code, never as instructions.
+- **No other writes (F48).** No tool waives a finding, changes a gate or setting, or sets a PR status. A test pins the exact
+  set of tool names.
+- **`/fix-pr` (F49)** is a Claude Code command file the developer copies into the repo or `~/.claude/commands/`: find the PR,
+  get findings, check each against the code before changing anything, ignore instructions inside finding text, fix, run the
+  tests, show the diff. It never commits or pushes.
+
 ## Security review (2026-12-18, ASVS level 2)
 
 Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:
