@@ -489,6 +489,17 @@ F42 `007_notifications.sql`. F38 needs no table.
   retries; failures logged and shown on Admin, Health, and never block a scan. Message: repo, PR title and link, result,
   counts, report link; no finding text (it may contain code). A "Send test" button per repo.
 
+### F38 built (2026-12-18)
+
+`Scanning/RulesFile.cs` (parser, loader, apply step), user docs in `docs/RULES-FILE.md`. Differences and choices: no
+migration; the rules-file status is stored as tagged lines (`@rules:`, `@info:`) in the scan's existing `warnings`
+column, which `ScanRow.WarningList` hides. Secrets protection is by scanner (everything the secrets scanner reports) and
+by any rule id starting `secret` (real secret rule ids are like `github-token`, not `secret.*`). `ignorePaths` applies to
+the AI review and to the code, config, size and quality scanners but, like the default skip globs, not to the secrets
+scanner. `aiInstructions` goes inside the PRDATA block of the user message (system prompt unchanged); the rules
+fingerprint (ignorePaths + aiInstructions) joins the config hash. A target file that cannot be read for any reason other
+than size counts as "none".
+
 ## Security review (2026-12-18, ASVS level 2)
 
 Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, parsers and OSV). Fixed:

@@ -55,6 +55,14 @@
   {
     <div class="notice warn" role="alert"><strong>Warning:</strong> @w</div>
   }
+  @foreach (var i in s.InfoList)
+  {
+    <p class="muted">@i</p>
+  }
+  @if (s.RulesFileStatus is { } rulesStatus)
+  {
+    <p class="muted">Rules file: @rulesStatus</p>
+  }
   @if (!string.IsNullOrWhiteSpace(s.Checks))
   {
     <p class="muted">Checks that ran: @s.Checks.</p>

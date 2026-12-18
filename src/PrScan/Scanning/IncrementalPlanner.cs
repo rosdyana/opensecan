@@ -16,12 +16,13 @@ public sealed record ReviewPlan(string Kind, string Reason, IReadOnlyList<Change
 public static class ScanFingerprint
 {
     /// <summary>Changes whenever the prompts, the tool definitions or the skip rules change, so old results are never reused for new rules.</summary>
-    public static string ConfigHash(ScanOptions scan)
+    public static string ConfigHash(ScanOptions scan, string? rulesFingerprint = null)
     {
         var sb = new StringBuilder();
         sb.Append(Prompts.System()).Append('\0').Append(Prompts.CheckSystem()).Append('\0').Append(Prompts.VerifySystem()).Append('\0');
         foreach (var t in ReviewTools.Definitions.Concat(ReviewTools.CheckDefinitions).Concat(ReviewTools.VerifyDefinitions)) sb.Append(t.Name).Append(t.InputSchemaJson).Append('\0');
         foreach (var g in scan.EffectiveSkipGlobs) sb.Append(g).Append('\0');
+        if (rulesFingerprint is not null) sb.Append("rules:").Append(rulesFingerprint);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 }

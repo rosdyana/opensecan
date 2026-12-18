@@ -29,7 +29,15 @@ public sealed record ScanRow(
     long? IterationId, string? RequestedBy, string? MergeBase, string? ConfigHash, string? ReviewKind, string? ReviewNote, string? Checks = null, string? Warnings = null, bool Trial = false)
 {
     /// <summary>Warnings the scanners raised (for example a missing vulnerability database), one per line; they are kept so a re-publish and the report show them.</summary>
-    public IReadOnlyList<string> WarningList => (Warnings ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    public IReadOnlyList<string> WarningList => Lines.Where(l => !l.StartsWith('@')).ToList();
+
+    private IEnumerable<string> Lines => (Warnings ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>How the repository rules file was used by this scan, for the report: "applied (...)", "none" or "invalid: ..."; null for scans from before the file existed.</summary>
+    public string? RulesFileStatus => Lines.FirstOrDefault(l => l.StartsWith("@rules:", StringComparison.Ordinal))?["@rules:".Length..];
+
+    /// <summary>Plain information lines (not warnings) for the summary and the report.</summary>
+    public IReadOnlyList<string> InfoList => Lines.Where(l => l.StartsWith("@info:", StringComparison.Ordinal)).Select(l => l["@info:".Length..]).ToList();
 }
 
 public sealed record FindingRow(

@@ -122,19 +122,27 @@ public sealed class ScanProcessor(
 
         // The built-in scanners run first, over the whole PR diff (also when the AI review is incremental, and over files the AI skips).
         // A scanner that fails or times out fails the scan: it is never ignored.
-        var builtIn = await scannerRunner.RunAsync(repo, repo.Id, fetched, changes, ct);
-        await scans.SetWarningsAsync(scan.Id, builtIn.Warnings, ct);
+        // The rules file comes from the target commit only: a pull request cannot change the rules it is judged by.
+        var rulesLoad = await RulesFile.LoadAsync(git, repo.Id, fetched.TargetSha, ct);
+        var rules = rulesLoad?.Rules;
+        List<string> rulesLines = [rules is not null ? RulesStatus.Applied(fetched.TargetSha) : rulesLoad is not null ? RulesStatus.Invalid(rulesLoad.Error!) : RulesStatus.None];
+        if (rulesLoad?.Error is { } rulesError) rulesLines.Add(RulesStatus.InvalidWarning(rulesError));
+        if (changes.Any(c => c.Path == RulesFile.Path)) rulesLines.Add(RulesStatus.ChangedInPr);
 
-        var globRx = O.Scan.EffectiveSkipGlobs.Select(SkipRules.ToRegex).ToList();
+        var builtIn = await scannerRunner.RunAsync(repo, repo.Id, fetched, changes, ct, rules);
+        await scans.SetWarningsAsync(scan.Id, [.. builtIn.Warnings, .. rulesLines], ct);
+
+        string[] skipGlobs = [.. O.Scan.EffectiveSkipGlobs, .. rules?.IgnorePaths ?? []];
+        var globRx = skipGlobs.Select(SkipRules.ToRegex).ToList();
         List<ChangedFile> candidates = [];
         List<Skipped> preSkipped = [];
         foreach (var f in changes)
         {
-            var reason = SkipRules.Reason(f.Path, f.Binary, f.Status == 'D', f.Added, f.Removed, globRx, O.Scan.EffectiveSkipGlobs);
+            var reason = SkipRules.Reason(f.Path, f.Binary, f.Status == 'D', f.Added, f.Removed, globRx, skipGlobs);
             if (reason is null) candidates.Add(f); else preSkipped.Add(new Skipped(f.Path, reason));
         }
 
-        var configHash = ScanFingerprint.ConfigHash(O.Scan);
+        var configHash = ScanFingerprint.ConfigHash(O.Scan, rules?.Fingerprint());
         ReviewPlan plan;
         List<DiffFile> files;
         if (aiOn)
@@ -186,7 +194,7 @@ public sealed class ScanProcessor(
             try
             {
                 review = await reviewer.ReviewAsync(new ReviewInput(pr.Title, pr.Description, files, earlierForPrompt, provider!,
-                    git.OpenReader(repo.Id, fetched.SourceSha), budget, preSkipped, builtInNotes), both.Token);
+                    git.OpenReader(repo.Id, fetched.SourceSha), budget, preSkipped, builtInNotes, rules?.AiInstructions), both.Token);
             }
             catch
             {

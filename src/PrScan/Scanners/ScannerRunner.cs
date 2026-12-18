@@ -25,13 +25,13 @@ public sealed class ScannerRunner(IEnumerable<IScanner> scanners, GitService git
         return labels.Count == 0 ? "no checks switched on" : string.Join(", ", labels);
     }
 
-    public async Task<BuiltInRun> RunAsync(RepoRow repo, string repoId, FetchedPr fetched, IReadOnlyList<ChangedFile> changes, CancellationToken ct)
+    public async Task<BuiltInRun> RunAsync(RepoRow repo, string repoId, FetchedPr fetched, IReadOnlyList<ChangedFile> changes, CancellationToken ct, RulesFile? rules = null)
     {
         var enabled = Enabled(repo);
         if (enabled.Count == 0) return BuiltInRun.None;
 
         var o = options.Value.Scan;
-        var input = new ScanInput(changes, new ScanFileLoader(git, repoId, fetched.MergeBase, fetched.SourceSha, o, ct), o, new ScanSource(git, repoId, fetched.MergeBase, fetched.SourceSha));
+        var input = new ScanInput(changes, new ScanFileLoader(git, repoId, fetched.MergeBase, fetched.SourceSha, o, ct), o, new ScanSource(git, repoId, fetched.MergeBase, fetched.SourceSha), rules?.IgnorePaths);
         var timeout = TimeSpan.FromSeconds(o.ScannerTimeoutSeconds);
         using var siblings = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var tasks = enabled.Select(s => RunOneAsync(s, input, timeout, siblings, ct)).ToArray();
@@ -50,7 +50,7 @@ public sealed class ScannerRunner(IEnumerable<IScanner> scanners, GitService git
         for (var i = 0; i < enabled.Count; i++)
         {
             var r = tasks[i].Result;
-            findings.AddRange(BuiltInIdentity.Assign(enabled[i].Id, r.Findings));
+            findings.AddRange(BuiltInIdentity.Assign(enabled[i].Id, rules is null ? r.Findings : rules.Apply(enabled[i].Id, r.Findings)));
             unscanned[enabled[i].Id] = r.Unscanned;
             skipped.AddRange(r.Skipped);
             warnings.AddRange(r.Warnings);

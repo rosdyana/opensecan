@@ -266,13 +266,13 @@ public sealed class ScanFileLoader(GitService git, string repoId, string baseSha
 public sealed record ScanSource(GitService Git, string RepoId, string BaseSha, string SourceSha);
 
 /// <summary>What a scanner gets: the changed files of the whole PR (not only those the AI reviews) and a loader.</summary>
-public sealed class ScanInput(IReadOnlyList<ChangedFile> files, ScanFileLoader loader, ScanOptions options, ScanSource? source = null)
+public sealed class ScanInput(IReadOnlyList<ChangedFile> files, ScanFileLoader loader, ScanOptions options, ScanSource? source = null, IReadOnlyList<string>? extraSkipGlobs = null)
 {
     /// <summary>Every changed path, deleted files included.</summary>
     public IReadOnlyList<ChangedFile> AllChanged { get; } = files;
     public ScanSource? Source { get; } = source;
 
-    private readonly List<Regex> _skip = [.. options.EffectiveSkipGlobs.Select(FileKinds.Glob)];
+    private readonly List<Regex> _skip = [.. options.EffectiveSkipGlobs.Concat(extraSkipGlobs ?? []).Select(FileKinds.Glob)];
 
     /// <summary>Every added or modified file, in path order, binary ones included (the loader decides what can be read). Deleted files are not in the list.</summary>
     public IReadOnlyList<ChangedFile> Files { get; } = [.. files.Where(f => f.Status != 'D').OrderBy(f => f.Path, StringComparer.Ordinal)];
