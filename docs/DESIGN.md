@@ -431,8 +431,11 @@ to pull requests (F34, F35) and a **PrScan** hub under Repos (F36).
     "open" as the MCP tools.
   - `GET /api/ext/repo?repositoryId={guid}`: `{ enabled, scans: [ { id, pullRequestId, title, status, result, finishedAt,
     reportUrl } ] }` (latest 50, only PRs the person can read are not filtered further: reading the repository is enough).
-  - Rescan from the tab (F35): the tab shows a **Re-scan** button that opens the PrScan report, where the Reviewer role is
-    checked. Letting anyone who can read the PR in Azure DevOps rescan directly is left to the user to decide.
+  - `POST /api/ext/pr/rescan?repositoryId={guid}&pullRequestId={n}` (F35, user decision 2026-12-18: anyone who can read the
+    pull request in Azure DevOps may re-scan it from the tab, without a PrScan role): 202 `{ queued, scanId, status, reportUrl }`;
+    409 when the repository is not enabled, a scan is already queued or running, or the PR is not active; 404 without read
+    access. The audit entry names the Azure DevOps account and "extension". The tab then refreshes every 5 s while the scan
+    is queued or running (at most 10 minutes). The report page and MCP keep requiring Reviewer.
 - **Extension.** Plain TypeScript and DOM, the only runtime dependency is `azure-devops-extension-sdk`; themed with ADO's
   variables; all finding text set with `textContent`; the report link is used only when it is https and starts with the
   configured PrScan URL; a meta CSP limits `connect-src` to PrScan. The PrScan URL is set when the `.vsix` is built, and the

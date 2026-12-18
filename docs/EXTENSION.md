@@ -80,7 +80,9 @@ extension installed update to it; reload the Azure DevOps page. Changing `PRSCAN
 | "PrScan is not set up yet" (503) | PrScan is still in setup mode. |
 | Upload says the version exists | Build again; every package raises the version. |
 
-The **Re-scan** button opens the report in PrScan, where the re-scan button is available to Reviewers. `frame-ancestors`
+The **Re-scan** button queues a scan of the pull request's current commit for anyone who can read the pull request in Azure
+DevOps (no PrScan role needed; the audit log names their Azure DevOps account), and the tab refreshes by itself until the
+result is in. Re-scan in the PrScan report page still needs the Reviewer role. `frame-ancestors`
 cannot be set from the page's meta tag; PrScan pages themselves refuse framing, which is why the extension talks to a JSON
 API instead of embedding them.
 

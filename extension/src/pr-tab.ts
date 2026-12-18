@@ -1,9 +1,44 @@
 import * as SDK from "azure-devops-extension-sdk";
-import { getJson, type Finding, type PrResponse, type Severity } from "./api";
+import { getJson, HttpError, postJson, type Finding, type PrResponse, type RescanResponse, type Severity } from "./api";
 import { configurationKeys, currentPullRequestId, pullRequestRepositoryId } from "./context";
 import { badgeEl, badgeFor, clear, describeError, formatTime, h, isRunning, notice, prscanUrl, reportLink } from "./ui";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+const POLL_MS = 5000, POLL_MAX = 120; // refresh every 5 s while a scan is queued or running, for up to 10 minutes
+
+let pollTimer: number | undefined;
+let pollCount = 0;
+
+interface Target {
+  repositoryId: string;
+  pullRequestId: number;
+}
+
+function rescanButton(base: string, target: Target, status: HTMLElement, after: () => void): HTMLElement {
+  const b = h("button", { type: "button", class: "btn" }, "Re-scan") as HTMLButtonElement;
+  b.addEventListener("click", () => {
+    b.disabled = true;
+    status.textContent = "Queuing a re-scan...";
+    void (async () => {
+      try {
+        const token = await SDK.getAccessToken();
+        await postJson<RescanResponse>(base, "/api/ext/pr/rescan",
+          { repositoryId: target.repositoryId, pullRequestId: String(target.pullRequestId) }, token);
+        status.textContent = "Re-scan queued.";
+        pollCount = 0;
+        after();
+      } catch (err) {
+        console.error("PrScan re-scan", err);
+        b.disabled = false;
+        status.textContent =
+          err instanceof HttpError && err.status === 409
+            ? "Nothing was queued: a scan is already queued or running, or the pull request is not active."
+            : describeError(err, base).title;
+      }
+    })();
+  });
+  return b;
+}
 
 function refreshButton(onClick: () => void): HTMLElement {
   const b = h("button", { type: "button", class: "btn" }, "Refresh");
@@ -43,7 +78,7 @@ function findingsTable(findings: Finding[]): HTMLElement {
   );
 }
 
-function render(root: HTMLElement, base: string, data: PrResponse, refresh: () => void): void {
+function render(root: HTMLElement, base: string, target: Target, data: PrResponse, refresh: () => void): void {
   clear(root);
   if (!data.enabled) {
     root.append(notice("info", "This repository is not enabled in PrScan", "Ask the PrScan administrator to enable it. Nothing is scanned until then."));
@@ -51,16 +86,18 @@ function render(root: HTMLElement, base: string, data: PrResponse, refresh: () =
   }
   const scan = data.scan;
   if (!scan) {
-    root.append(notice("info", "No scan yet", "PrScan has not scanned this pull request. A scan starts when the pull request is created or updated.", refreshButton(refresh)));
+    const status = h("p", { class: "muted", role: "status" });
+    const buttons = h("div", { class: "actions" }, rescanButton(base, target, status, refresh), refreshButton(refresh));
+    root.append(notice("info", "No scan yet", "PrScan has not scanned this pull request. A scan starts when the pull request is created or updated.", buttons), status);
     return;
   }
   const badge = badgeFor(scan.status, scan.result);
   const actions = h("div", { class: "actions" });
   const open = reportLink(base, scan.reportUrl, "Open full report", "btn btn-primary");
   // The report page has the re-scan button, checked against the Reviewer role there.
-  const rescan = reportLink(base, scan.reportUrl, "Re-scan (opens report)", "btn");
+  const status = h("p", { class: "muted", role: "status" });
   if (open) actions.append(open);
-  if (rescan) actions.append(rescan);
+  if (!isRunning(scan.status)) actions.append(rescanButton(base, target, status, refresh));
   actions.append(refreshButton(refresh));
 
   root.append(
@@ -76,7 +113,11 @@ function render(root: HTMLElement, base: string, data: PrResponse, refresh: () =
     ),
   );
   if (isRunning(scan.status)) {
-    root.append(notice("info", "The scan is queued or running", "Press Refresh in a moment to see the result.", undefined));
+    root.append(notice("info", "The scan is queued or running", "This tab refreshes by itself until the result is in.", undefined));
+    if (pollCount < POLL_MAX) {
+      pollCount++;
+      pollTimer = window.setTimeout(refresh, POLL_MS);
+    }
   }
 
   const counts = h("ul", { class: "counts", "aria-label": "Open findings by severity" });
@@ -96,12 +137,13 @@ function render(root: HTMLElement, base: string, data: PrResponse, refresh: () =
   if (data.reportOnlyCount > 0) {
     root.append(h("p", { class: "muted" }, `${data.reportOnlyCount} more item${data.reportOnlyCount === 1 ? "" : "s"} appear only in the full report.`));
   }
-  root.append(actions);
+  root.append(actions, status);
 }
 
 async function show(root: HTMLElement): Promise<void> {
   const base = prscanUrl();
   const refresh = (): void => void show(root).catch((e) => console.error("PrScan tab", e));
+  window.clearTimeout(pollTimer);
   clear(root);
   root.append(h("p", { class: "muted", role: "status" }, "Loading..."));
   if (!base) {
@@ -124,7 +166,7 @@ async function show(root: HTMLElement): Promise<void> {
     }
     const token = await SDK.getAccessToken();
     const data = await getJson<PrResponse>(base, "/api/ext/pr", { repositoryId, pullRequestId: String(pullRequestId) }, token);
-    render(root, base, data, refresh);
+    render(root, base, { repositoryId, pullRequestId }, data, refresh);
   } catch (err) {
     console.error("PrScan tab", err);
     const d = describeError(err, base);

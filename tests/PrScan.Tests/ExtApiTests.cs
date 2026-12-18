@@ -18,6 +18,11 @@ public sealed class FakeAdoUsers : LoopbackServer
     {
         var auth = ctx.Request.Headers.Authorization.ToString();
         var path = ctx.Request.Path.Value!;
+        if (auth.StartsWith("Basic ") && BotPr is { } pr && path.Contains("/pullrequests/"))
+        {
+            await Json(ctx, pr); // PrScan's own bot reading the pull request before it queues a re-scan
+            return;
+        }
         if (auth.StartsWith("Bearer good-") || auth.StartsWith("Bearer noread-"))
         {
             if (path == "/_apis/connectionData")
@@ -35,6 +40,9 @@ public sealed class FakeAdoUsers : LoopbackServer
         }
         ctx.Response.StatusCode = 401;
     }
+
+    /// <summary>What the bot account sees for any pull request; null answers 401 like other unknown callers.</summary>
+    public System.Text.Json.Nodes.JsonObject? BotPr;
 
     public int Count(string pathPrefix, string bearer) =>
         Snapshot().Count(r => r.Path.StartsWith(pathPrefix) && r.Auth == "Bearer " + bearer);
@@ -105,6 +113,39 @@ public class ExtApiTests : IAsyncLifetime
         // The seeded pull request has its own open findings, nothing else mixes in.
         var (_, seeded) = await GetJsonAsync(c, $"/api/ext/pr?repositoryId={Repo}&pullRequestId={_f.H.Ado.PrId}");
         Assert.Equal(2, seeded.GetProperty("openCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Anyone_who_can_read_the_pull_request_can_queue_a_rescan_once_and_it_is_audited_with_their_account()
+    {
+        _ado.BotPr = _f.H.Ado.Pr();
+        var prId = _f.H.Ado.PrId;
+        using var c = Client("good-r");
+        var url = $"/api/ext/pr/rescan?repositoryId={Repo}&pullRequestId={prId}";
+        var r = await c.PostAsync(url, null);
+        var j = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(HttpStatusCode.Accepted, r.StatusCode);
+        Assert.True(j.GetProperty("queued").GetBoolean());
+        Assert.Equal("queued", j.GetProperty("status").GetString());
+        Assert.StartsWith("https://prscan.test/app/scans/", j.GetProperty("reportUrl").GetString());
+        // A second press while that scan waits queues nothing.
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsync(url, null)).StatusCode);
+        var audit = await _f.Get<AuditStore>().ListAsync(50, 0, default);
+        Assert.Contains(audit, a => a.Action == "rescan" && a.Actor.StartsWith("CORP\\alice") && a.Actor.Contains("extension"));
+    }
+
+    [Fact]
+    public async Task A_rescan_needs_read_access_to_the_pull_request_and_an_enabled_repository()
+    {
+        _ado.BotPr = _f.H.Ado.Pr();
+        var url = $"/api/ext/pr/rescan?repositoryId={Repo}&pullRequestId={_f.H.Ado.PrId}";
+        using (var noread = Client("noread-1")) Assert.Equal(HttpStatusCode.NotFound, (await noread.PostAsync(url, null)).StatusCode);
+        using (var bad = Client("bad-1")) Assert.Equal(HttpStatusCode.Unauthorized, (await bad.PostAsync(url, null)).StatusCode);
+        using (var pat = Client("prscan_abc")) Assert.Equal(HttpStatusCode.Unauthorized, (await pat.PostAsync(url, null)).StatusCode);
+        using var c = Client("good-1");
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync($"/api/ext/pr/rescan?repositoryId=nope&pullRequestId=1", null)).StatusCode);
+        var unknown = Guid.NewGuid().ToString("D");
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsync($"/api/ext/pr/rescan?repositoryId={unknown}&pullRequestId=1", null)).StatusCode);
     }
 
     [Fact]

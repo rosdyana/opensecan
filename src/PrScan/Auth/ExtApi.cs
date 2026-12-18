@@ -39,6 +39,41 @@ public static class ExtApi
         var g = app.MapGroup(Path).RequireAuthorization(AdoUserHandler.PolicyName).RequireCors(CorsPolicy).RequireRateLimiting(RateLimitPolicy);
         g.MapGet("/pr", PullRequestAsync);
         g.MapGet("/repo", RepositoryAsync);
+        g.MapPost("/pr/rescan", RescanAsync);
+    }
+
+    /// <summary>
+    /// Queues a scan of the pull request's current commit for anyone who can read the pull request in Azure DevOps
+    /// (user decision 2026-12-18): no PrScan role is needed here, unlike the report page and MCP. The audit entry names the
+    /// Azure DevOps account. Nothing is queued while a scan is already queued or running.
+    /// </summary>
+    private static async Task<IResult> RescanAsync(HttpContext http, string? repositoryId, int? pullRequestId, AdoUserVerifier verifier,
+        RepoStore repos, Scanning.PrIntake intake, IOptions<PrScanOptions> options, ILoggerFactory logs)
+    {
+        if (RepoId(repositoryId) is not { } repoId) return Bad("repositoryId must be a repository GUID.");
+        if (pullRequestId is not > 0) return Bad("pullRequestId must be a positive number.");
+        var ct = http.RequestAborted;
+        switch (await verifier.CanReadPullRequestAsync(AdoUserHandler.TokenFrom(http.Request)!, repoId, pullRequestId.Value, ct))
+        {
+            case AdoAccess.Denied: return NotFound();
+            case AdoAccess.Unavailable: return Unavailable();
+        }
+        var repo = await repos.GetAsync(repoId, ct);
+        if (repo is null || !repo.Enabled)
+            return Results.Json(new { error = "This repository is not enabled in PrScan." }, statusCode: StatusCodes.Status409Conflict);
+
+        var u = http.User;
+        var who = u.FindFirst("ado-unique-name")?.Value is { Length: > 0 } un ? un : u.FindFirst("name")?.Value ?? "unknown";
+        var actor = $"{who} (ado:{u.FindFirst("ado-id")?.Value}, extension)";
+        ScanRow? made;
+        try { made = await intake.RescanAsync(repo.Id, pullRequestId.Value, actor, ct); }
+        catch (Exception e) when (e is Ado.AdoException or HttpRequestException) { return Unavailable(); }
+        if (made is null)
+            return Results.Json(new { error = "No scan was queued: a scan is already queued or running for this commit, or the pull request is not active." },
+                statusCode: StatusCodes.Status409Conflict);
+        logs.CreateLogger("ExtApi").LogInformation("extension re-scan queued as scan {ScanId}", made.Id);
+        return Results.Json(new { queued = true, scanId = made.Id, status = made.Status, reportUrl = PrFindings.ReportUrl(options.Value, made.Id) },
+            statusCode: StatusCodes.Status202Accepted);
     }
 
     private static string? RepoId(string? s) =>

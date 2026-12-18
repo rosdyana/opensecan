@@ -81,3 +81,32 @@ export async function getJson<T>(baseUrl: string, path: string, params: Record<s
     throw new HttpError(response.status || 502);
   }
 }
+
+export interface RescanResponse {
+  queued: boolean;
+  scanId: number;
+  status: string;
+  reportUrl: string | null;
+}
+
+/** POST with the same rules as getJson: bearer only, no cookies, no body. */
+export async function postJson<T>(baseUrl: string, path: string, params: Record<string, string>, token: string): Promise<T> {
+  const query = new URLSearchParams(params).toString();
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}?${query}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      credentials: "omit",
+      cache: "no-store",
+    });
+  } catch {
+    throw new NetworkError();
+  }
+  if (!response.ok) throw new HttpError(response.status);
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new HttpError(response.status || 502);
+  }
+}

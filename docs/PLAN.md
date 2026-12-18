@@ -180,7 +180,7 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 
 ### Milestone 3: Azure DevOps extension
 - [x] F34 **AI Scan** tab on the PR: result, findings, report link (built; not yet run in Azure DevOps)
-- [x] F35 Re-scan button in the tab (opens the report, where the Reviewer role is checked; built, not yet run in Azure DevOps)
+- [x] F35 Re-scan button in the tab: anyone who can read the PR may queue it, the tab refreshes until the result is in (built, not yet run in Azure DevOps)
 - [x] F36 Page under Repos listing recent scans (built; not yet run in Azure DevOps)
 - [x] F37 `.vsix` build script and upload guide (docs/EXTENSION.md)
   - Trial checks on the real server: Azure DevOps Server version (Help, About); the upload menu path; that the tab finds the
