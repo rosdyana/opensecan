@@ -27,9 +27,15 @@ public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProo
     /// <summary>PublicBaseUrl (with its path, if IIS hosts PrScan under one) plus /signin-oidc.</summary>
     public static string RedirectUriFor(string publicBaseUrl) => publicBaseUrl.TrimEnd('/') + "/signin-oidc";
 
+    /// <summary>
+    /// Setup is over once sign-in works and an enabled Admin exists. In setup mode it is never over, even with Admins in the table
+    /// (Entra values removed, or the settings file deleted): the code holder must be able to get back in, and "/" sends everyone here.
+    /// </summary>
+    private async Task<bool> SetupOverAsync(CancellationToken ct) => !state.SetupMode && await users.HasEnabledAdminAsync(ct);
+
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
-        if (await users.HasEnabledAdminAsync(ct)) return RedirectToPage("/Index"); // setup is over; Admins use /admin/settings
+        if (await SetupOverAsync(ct)) return RedirectToPage("/Index"); // setup is over; Admins use /admin/settings
         HasProof = proof.IsValid(Request);
         Entra = editor.EntraFromOptions();
         return Page();
@@ -37,7 +43,7 @@ public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProo
 
     public async Task<IActionResult> OnPostCodeAsync(string? code_, CancellationToken ct)
     {
-        if (await users.HasEnabledAdminAsync(ct)) return RedirectToPage("/Index");
+        if (await SetupOverAsync(ct)) return RedirectToPage("/Index");
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         if (!attempts.TryTake(ip))
         {
@@ -60,7 +66,7 @@ public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProo
     public async Task<IActionResult> OnPostEntraAsync(CancellationToken ct)
     {
         // Only with the claim cookie, and only until the first Admin exists (this also lets the code holder fix a typo before anyone signed in).
-        if (await users.HasEnabledAdminAsync(ct) || !proof.IsValid(Request)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (await SetupOverAsync(ct) || !proof.IsValid(Request)) return StatusCode(StatusCodes.Status403Forbidden);
         HasProof = true;
         var r = await editor.SaveEntraAsync(Entra, "setup", ct);
         if (!r.Ok) { Error = string.Join(" ", r.Errors); return Page(); }

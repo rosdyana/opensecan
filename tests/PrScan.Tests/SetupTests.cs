@@ -293,6 +293,28 @@ public class SetupTests
     }
 
     [Fact]
+    public async Task Setup_mode_with_an_Admin_already_in_the_table_is_not_over_the_code_holder_can_get_back_in()
+    {
+        // Entra values were removed (or settings.protected deleted) on an install that already has people: "/" sends everyone to /setup, so /setup must answer.
+        var dir = Path.Combine(Path.GetTempPath(), "prscan-setup-" + Guid.NewGuid().ToString("N"));
+        await using (var seed = new SetupFixture(dir))
+            await seed.Get<UserStore>().SeedAsync("old-admin", "old@example.test", "Admin");
+        await using var f = new SetupFixture(dir);
+        Assert.True(f.Get<SetupState>().SetupMode);
+        Assert.True(File.Exists(f.CodeFile));
+        var s = f.Anonymous();
+        Assert.Equal(HttpStatusCode.Redirect, (await s.GetAsync("/")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await s.GetAsync("/setup")).StatusCode); // no loop back to "/"
+        var ok = await s.PostWithTokenAsync("/setup?handler=Code", [new("code_", f.Code)], "/setup");
+        Assert.Equal(HttpStatusCode.Redirect, ok.StatusCode);
+        Assert.Equal("/setup", ok.Headers.Location!.IsAbsoluteUri ? ok.Headers.Location.AbsolutePath : ok.Headers.Location.OriginalString);
+        var saved = await s.PostWithTokenAsync("/setup?handler=Entra", EntraForm(), "/setup");
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("restarting", await saved.Content.ReadAsStringAsync());
+        Assert.Equal(1, f.Restarter.Count);
+    }
+
+    [Fact]
     public async Task The_default_probes_say_not_available_yet()
     {
         await using var f = new SetupFixture();
@@ -307,25 +329,32 @@ public class SetupTests
     [Fact]
     public async Task The_test_connection_buttons_call_the_probes_and_fill_the_model_list()
     {
-        await using var f = await PagesFixture.CreateAsync();
+        await using var f = await PagesFixture.CreateAsync(extraConfig: new() { ["PrScan:Providers:local:ApiKey"] = "stored-llm-key" });
         var admin = f.AsNamed("admin.probe@example.test", PrScan.Auth.Roles.Admin);
         f.Probes.Provider = new ProbeResult(true, "Connected.", ["alpha-1", "beta-2"]);
         f.Probes.Ado = new ProbeResult(true, "Bot is prscan-bot.", ["repo-one", "repo-two"]);
 
-        // The row names the provider "local", which has a configured key: a blank key field is filled in for the probe only.
+        // The row names the provider "local", which has a configured key: a blank key field is filled in for the probe, for its own address only.
         var body = await (await admin.PostWithTokenAsync("/admin/settings?handler=TestProvider", [new("index", "0"), new("Ai.Providers[0].Name", "local"), new("Ai.Providers[0].Type", "OpenAI"),
-            new("Ai.Providers[0].BaseUrl", "https://llm.example/v1"), new("Ai.Providers[0].Model", "m")], "/admin/settings")).Content.ReadAsStringAsync();
+            new("Ai.Providers[0].BaseUrl", f.H.Llm.BaseUrl), new("Ai.Providers[0].Model", "m")], "/admin/settings")).Content.ReadAsStringAsync();
         Assert.Contains("Connected.", body);
         Assert.Contains("<option value=\"beta-2\"", body);
         Assert.Equal("OpenAI", f.Probes.LastProvider!.Type);
+        Assert.Equal("stored-llm-key", f.Probes.LastProvider.ApiKey);
+        Assert.DoesNotContain("stored-llm-key", body);
+        await admin.PostWithTokenAsync("/admin/settings?handler=TestProvider", [new("index", "0"), new("Ai.Providers[0].Name", "local"), new("Ai.Providers[0].Type", "OpenAI"),
+            new("Ai.Providers[0].BaseUrl", "https://llm.example/v1"), new("Ai.Providers[0].Model", "m")], "/admin/settings");
+        Assert.Equal("", f.Probes.LastProvider.ApiKey); // another address: the stored key is not sent there
         Assert.Equal("https://llm.example/v1", f.Probes.LastProvider.BaseUrl);
         Assert.Equal(0, f.Restarter.Count); // testing saves nothing
 
-        var ado = await (await admin.PostWithTokenAsync("/admin/settings?handler=TestAdo", [new("Ado.CollectionUrl", "https://ado.example/tfs/C")], "/admin/settings")).Content.ReadAsStringAsync();
+        var ado = await (await admin.PostWithTokenAsync("/admin/settings?handler=TestAdo", [new("Ado.CollectionUrl", f.H.Ado.Url)], "/admin/settings")).Content.ReadAsStringAsync();
         Assert.Contains("Bot is prscan-bot.", ado);
         Assert.Contains("repo-two", ado);
-        Assert.Equal(Harness.Pat, f.Probes.LastPat); // blank PAT field: the stored one is used for the probe, never rendered
+        Assert.Equal(Harness.Pat, f.Probes.LastPat); // blank PAT field and the stored address: the stored token is used for the probe, never rendered
         Assert.DoesNotContain(Harness.Pat, ado);
+        await admin.PostWithTokenAsync("/admin/settings?handler=TestAdo", [new("Ado.CollectionUrl", "https://elsewhere.example/tfs/C")], "/admin/settings");
+        Assert.Equal("", f.Probes.LastPat); // another address: the stored token never goes there
 
         f.Probes.Provider = new ProbeResult(false, "401 from the provider.", []);
         Assert.Contains("401 from the provider.", await (await admin.PostWithTokenAsync("/setup/ai?handler=TestProvider", [new("index", "0"), new("Ai.Providers[0].Name", "x"), new("Ai.Providers[0].Type", "Foundry"),

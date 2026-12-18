@@ -64,7 +64,7 @@ public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probe
         var o = new ProviderOptions
         {
             Type = p.Type, BaseUrl = p.BaseUrl.Trim().Length > 0 ? p.BaseUrl.Trim() : null, Resource = p.Resource.Trim().Length > 0 ? p.Resource.Trim() : null,
-            ApiKey = p.ApiKey.Length > 0 ? p.ApiKey : editor.KnownApiKey(p.Name.Trim()) ?? "",
+            ApiKey = editor.KeyForProbe(p),
             Model = p.Type == "Foundry" && p.ModelNames.Trim().Length > 0 ? p.ModelNames.Trim() : p.Model.Trim(),
         };
         var r = await probes.TestProviderAsync(o, ct);
@@ -87,8 +87,7 @@ public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probe
     public async Task<IActionResult> OnPostTestAdoAsync(CancellationToken ct)
     {
         KeepOthers(true, true, false);
-        AdoProbe = await probes.TestAdoAsync(Ado.CollectionUrl.Trim(), Ado.Pat.Length > 0 ? Ado.Pat : editor.KnownPat, ct);
-        Ado.HasPat = editor.KnownPat.Length > 0;
+        AdoProbe = await probes.TestAdoAsync(Ado.CollectionUrl.Trim(), editor.PatForProbe(Ado.CollectionUrl, Ado.Pat), ct);
         return Page();
     }
 

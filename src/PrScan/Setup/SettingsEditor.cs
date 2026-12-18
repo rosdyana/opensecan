@@ -87,9 +87,46 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
         };
     }
 
-    /// <summary>The stored API key (or the configured one) of a provider, for a test connection with a blank key field.</summary>
-    public string? KnownApiKey(string name) => options.Value.Providers.TryGetValue(name, out var p) ? p.ApiKey : null;
-    public string KnownPat => options.Value.Ado.Pat;
+    // ---- stored secrets are reused only for the address they were entered for ----
+    // A stored API key or PAT is never sent to a different host just because a field was left blank: an Admin who changes the
+    // address has to type the secret again (otherwise "Test connection" or a save could be used to send it anywhere).
+
+    private ProviderOptions EffectiveProvider(string name, Dictionary<string, string> stored)
+    {
+        var e = new ProviderOptions();
+        if (options.Value.Providers.TryGetValue(name, out var o)) { e.Type = o.Type; e.BaseUrl = o.BaseUrl; e.Resource = o.Resource; e.ApiKey = o.ApiKey; }
+        var k = $"PrScan:Providers:{name}:";
+        if (stored.TryGetValue(k + "Type", out var t)) e.Type = t;
+        if (stored.TryGetValue(k + "BaseUrl", out var b)) e.BaseUrl = b;
+        if (stored.TryGetValue(k + "Resource", out var r)) e.Resource = r;
+        if (stored.TryGetValue(k + "ApiKey", out var a)) e.ApiKey = a;
+        return e;
+    }
+
+    private static string Norm(string? s) => (s ?? "").Trim().TrimEnd('/');
+
+    private static bool SameTarget(ProviderOptions e, ProviderForm p) =>
+        e.Type == p.Type && (p.Type == "Foundry"
+            ? string.Equals(Norm(e.Resource), Norm(p.Resource), StringComparison.OrdinalIgnoreCase)
+            : string.Equals(Norm(e.BaseUrl), Norm(p.BaseUrl), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The key a test connection may use for this row: the typed one, else the stored one only when the target is unchanged.</summary>
+    public string KeyForProbe(ProviderForm p)
+    {
+        if (p.ApiKey.Length > 0) return p.ApiKey;
+        var e = EffectiveProvider(p.Name.Trim(), store.Read());
+        return !string.IsNullOrEmpty(e.ApiKey) && SameTarget(e, p) ? e.ApiKey : "";
+    }
+
+    private (string Url, string Pat) EffectiveAdo(Dictionary<string, string> stored) =>
+        (stored.GetValueOrDefault("PrScan:Ado:CollectionUrl", options.Value.Ado.CollectionUrl), stored.GetValueOrDefault("PrScan:Ado:Pat", options.Value.Ado.Pat));
+
+    public string PatForProbe(string collectionUrl, string typed)
+    {
+        if (typed.Length > 0) return typed;
+        var e = EffectiveAdo(store.Read());
+        return string.Equals(Norm(e.Url), Norm(collectionUrl), StringComparison.OrdinalIgnoreCase) ? e.Pat : "";
+    }
 
     // ---- Entra ----
 
@@ -136,8 +173,14 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
                     d[k + "BaseUrl"] = url;
                     d[k + "Model"] = p.Model.Trim();
                 }
+                var eff = EffectiveProvider(name, old);
+                var loopback = p.Type == "OpenAI" && Uri.TryCreate(p.BaseUrl.Trim(), UriKind.Absolute, out var bu) && bu.IsLoopback; // a local server may have no key
                 if (p.ApiKey.Length > 0) d[k + "ApiKey"] = p.ApiKey.Trim();
-                else if (old.TryGetValue(k + "ApiKey", out var key)) d[k + "ApiKey"] = key; // blank keeps the stored key
+                else if (!string.IsNullOrEmpty(eff.ApiKey) && SameTarget(eff, p))
+                {
+                    if (old.TryGetValue(k + "ApiKey", out var key)) d[k + "ApiKey"] = key; // blank keeps the stored key (it stays where it is when it comes from appsettings)
+                }
+                else if (!loopback) errors.Add($"Provider '{name}': type the API key. Keys are never shown again, so it cannot be kept after the address changed or after a test connection.");
             }
         if (errors.Count > 0) return Task.FromResult(new SaveResult(false, errors, []));
         if (names.Count > 0)
@@ -153,9 +196,12 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
     public async Task<(SaveResult Result, string? GeneratedPassword)> SaveAdoAsync(AdoForm f, string actor, CancellationToken ct)
     {
         var d = store.Read();
+        var eff = EffectiveAdo(d);
         d["PrScan:Ado:CollectionUrl"] = f.CollectionUrl.Trim();
         d["PrScan:Ado:HookUser"] = f.HookUser.Trim().Length > 0 ? f.HookUser.Trim() : "prscan-hook";
         if (f.Pat.Length > 0) d["PrScan:Ado:Pat"] = f.Pat.Trim();
+        else if (eff.Pat.Length > 0 && !string.Equals(Norm(eff.Url), Norm(f.CollectionUrl), StringComparison.OrdinalIgnoreCase))
+            return (new SaveResult(false, ["PrScan:Ado:Pat: type the token again. The stored one is only used for the address it was entered for."], []), null);
         string? generated = null;
         if (f.HookPassword.Length > 0) d["PrScan:Ado:HookPassword"] = f.HookPassword;
         else if (f.Regenerate || (!d.ContainsKey("PrScan:Ado:HookPassword") && options.Value.Ado.HookPassword.Length == 0))

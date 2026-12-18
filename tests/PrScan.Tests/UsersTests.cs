@@ -257,15 +257,20 @@ public class UsersTests : IAsyncLifetime
         Assert.Equal("prscan-hook", d["PrScan:Ado:HookUser"]);
         Assert.Equal(before + 1, f.Restarter.Count);
         Assert.DoesNotContain(generated, (await admin.GetBodyAsync(Page)).Body); // never shown again
-        await admin.PostWithTokenAsync(Page + "?handler=Ado", [new("Ado.CollectionUrl", "https://ado.example/tfs/D"), new("Ado.Pat", ""), new("Ado.HookUser", "prscan-hook"), new("Ado.HookPassword", "")], Page);
+        await admin.PostWithTokenAsync(Page + "?handler=Ado", [new("Ado.CollectionUrl", "https://ado.example/tfs/C/"), new("Ado.Pat", ""), new("Ado.HookUser", "prscan-hook2"), new("Ado.HookPassword", "")], Page);
         d = store.Read();
-        Assert.Equal("the-pat-value", d["PrScan:Ado:Pat"]);
+        Assert.Equal("the-pat-value", d["PrScan:Ado:Pat"]); // blank keeps it while the address is the one it was entered for
         Assert.Equal(generated, d["PrScan:Ado:HookPassword"]);
-        Assert.Equal("https://ado.example/tfs/D", d["PrScan:Ado:CollectionUrl"]);
+        Assert.Equal("prscan-hook2", d["PrScan:Ado:HookUser"]);
+
+        // A new address with a blank token is refused: the stored token is never sent to a host it was not entered for.
+        var moved = await admin.PostWithTokenAsync(Page + "?handler=Ado", [new("Ado.CollectionUrl", "https://elsewhere.example/tfs/D"), new("Ado.Pat", ""), new("Ado.HookUser", "prscan-hook2"), new("Ado.HookPassword", "")], Page);
+        Assert.Contains("type the token again", await moved.Content.ReadAsStringAsync());
+        Assert.Equal("https://ado.example/tfs/C/", store.Read()["PrScan:Ado:CollectionUrl"]);
 
         // Nothing changed: no restart.
         var n = f.Restarter.Count;
-        await admin.PostWithTokenAsync(Page + "?handler=Ado", [new("Ado.CollectionUrl", "https://ado.example/tfs/D"), new("Ado.Pat", ""), new("Ado.HookUser", "prscan-hook"), new("Ado.HookPassword", "")], Page);
+        await admin.PostWithTokenAsync(Page + "?handler=Ado", [new("Ado.CollectionUrl", "https://ado.example/tfs/C/"), new("Ado.Pat", ""), new("Ado.HookUser", "prscan-hook2"), new("Ado.HookPassword", "")], Page);
         Assert.Equal(n, f.Restarter.Count);
     }
 
@@ -280,5 +285,37 @@ public class UsersTests : IAsyncLifetime
         Assert.Equal("myres", store.Read()["PrScan:Providers:alpha:Resource"]);
         await admin.PostWithTokenAsync("/setup/ai?handler=Ai", [new("Ai.NoAi", "true")], "/setup/ai");
         Assert.DoesNotContain(store.Read().Keys, k => k.Contains("Providers", StringComparison.Ordinal) || k.Contains("DefaultProvider", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_new_provider_needs_its_key_typed_again_after_a_test_connection_and_a_changed_address_never_reuses_a_stored_key()
+    {
+        var admin = _f.AsNamed("admin.keys@example.test", Roles.Admin);
+        var store = _f.Get<SettingsStore>();
+        List<KeyValuePair<string, string>> Row(string url, string key) =>
+            [new("Ai.DefaultProvider", "strata"), new("Ai.Providers[0].Name", "strata"), new("Ai.Providers[0].Type", "OpenAI"), new("Ai.Providers[0].BaseUrl", url),
+             new("Ai.Providers[0].ApiKey", key), new("Ai.Providers[0].Model", "m")];
+
+        // Test connection with a key, then save with the field blank (the page never sends the key back): refused, nothing written.
+        await admin.PostWithTokenAsync("/admin/settings?handler=TestProvider", [.. Row("https://llm.example/v1", "typed-key"), new("index", "0")], "/admin/settings");
+        var blank = await admin.PostWithTokenAsync("/admin/settings?handler=Ai", Row("https://llm.example/v1", ""), "/admin/settings");
+        Assert.Contains("type the API key", await blank.Content.ReadAsStringAsync());
+        Assert.DoesNotContain(store.Read().Keys, k => k.Contains("strata", StringComparison.Ordinal));
+        var before = _f.Restarter.Count;
+
+        await admin.PostWithTokenAsync("/admin/settings?handler=Ai", Row("https://llm.example/v1", "typed-key"), "/admin/settings");
+        Assert.Equal("typed-key", store.Read()["PrScan:Providers:strata:ApiKey"]);
+        Assert.Equal(before + 1, _f.Restarter.Count);
+
+        // Same address: blank keeps it. Another address: the stored key is not reused, for a save or for a probe.
+        await admin.PostWithTokenAsync("/admin/settings?handler=Ai", Row("https://llm.example/v1/", ""), "/admin/settings");
+        Assert.Equal("typed-key", store.Read()["PrScan:Providers:strata:ApiKey"]);
+        var moved = await admin.PostWithTokenAsync("/admin/settings?handler=Ai", Row("https://evil.example/v1", ""), "/admin/settings");
+        Assert.Contains("type the API key", await moved.Content.ReadAsStringAsync());
+        Assert.Equal("https://llm.example/v1/", store.Read()["PrScan:Providers:strata:BaseUrl"]); // the refused save wrote nothing
+        await admin.PostWithTokenAsync("/admin/settings?handler=TestProvider", [.. Row("https://evil.example/v1", ""), new("index", "0")], "/admin/settings");
+        Assert.Equal("", _f.Probes.LastProvider!.ApiKey);
+        await admin.PostWithTokenAsync("/admin/settings?handler=TestProvider", [.. Row("https://llm.example/v1", ""), new("index", "0")], "/admin/settings");
+        Assert.Equal("typed-key", _f.Probes.LastProvider!.ApiKey);
     }
 }

@@ -57,6 +57,7 @@
       @if (probe is not null)
       {
         <p class="notice @(probe.Ok ? "" : "error")" role="status">@probe.Message</p>
+        <p class="muted">Keys are never sent back to the browser: type the API key again before you save.</p>
       }
     </fieldset>
   }

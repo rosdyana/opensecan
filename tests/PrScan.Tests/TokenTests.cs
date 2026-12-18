@@ -128,11 +128,16 @@ public class TokenTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_token_keeps_the_roles_of_its_creation_and_last_used_moves_at_most_once_a_minute()
+    public async Task The_roles_column_is_only_a_snapshot_the_owners_current_role_decides_and_last_used_moves_at_most_once_a_minute()
     {
         var token = await McpKit.MakeTokenAsync(_f, "carol", [Roles.Reviewer, "Bogus"]);
         var store = _f.Get<AccessTokenStore>();
         var id = (await store.FindByHashAsync(TokenSecrets.Hash(token)))!.Id;
+        Assert.Equal("Reviewer,Bogus", (await store.GetAsync(id))!.Roles); // kept for the record, not trusted
+        var dave = await McpKit.MakeTokenAsync(_f, "dave", [Roles.Reviewer]);
+        Assert.Equal(HttpStatusCode.OK, await McpStatusAsync(dave));
+        await _f.Get<UserStore>().SeedAsync("dave", "dave", ""); // the owner's role is gone: the snapshot does not help
+        Assert.Equal(HttpStatusCode.Forbidden, await McpStatusAsync(dave));
         Assert.Null((await store.GetAsync(id))!.LastUsed);
         await McpStatusAsync(token);
         var first = (await store.GetAsync(id))!.LastUsed;

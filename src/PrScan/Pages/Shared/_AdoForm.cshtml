@@ -26,6 +26,7 @@
   @if (Model.AdoProbe is { } t)
   {
     <p class="notice @(t.Ok ? "" : "error")" role="status">@t.Message</p>
+    <p class="muted">Keys and tokens are never sent back to the browser: type the token again before you save.</p>
     @if (t.Models.Count > 0)
     {
       <p class="muted">Repositories found: @string.Join(", ", t.Models.Take(30))@(t.Models.Count > 30 ? ", ..." : "")</p>
