@@ -8,7 +8,6 @@ using PrScan.Ado;
 using PrScan.Auth;
 using PrScan.Data;
 using PrScan.Options;
-using PrScan.Pages.Scans;
 using PrScan.Scanning;
 
 namespace PrScan.Mcp;
@@ -84,10 +83,9 @@ public sealed class PrScanTools(IHttpContextAccessor http, RepoStore repos, Scan
     {
         Viewer();
         var repo = await ResolveRepoAsync(repository, ct);
-        var scan = await scans.LatestForPrAsync(repo.Id, pr_id, ct: ct) ?? throw new McpException($"PrScan has no scan of pull request {pr_id} in {repo.Project}/{repo.Name}.");
-        var all = (await findings.ListForScanAsync(scan.Id, ct)).Select(x => new FindingView(x.Finding, x.StateInScan)).ToList();
-        var open = all.Where(v => v.IsOpen)
-            .OrderByDescending(v => Severities.Rank(v.F.Severity)).ThenBy(v => v.F.File, StringComparer.Ordinal).ThenBy(v => v.F.Line).ThenBy(v => v.F.Id).ToList();
+        var loaded = await PrFindings.LoadAsync(scans, findings, repo.Id, pr_id, ct);
+        var scan = loaded.Scan ?? throw new McpException($"PrScan has no scan of pull request {pr_id} in {repo.Project}/{repo.Name}.");
+        var open = loaded.Open;
         page = Math.Max(1, page);
         var pages = Math.Max(1, (open.Count + PageSize - 1) / PageSize);
         var shown = open.Skip((page - 1) * PageSize).Take(PageSize).Select(v => FindingJson(v.F, full: false)).ToList();
@@ -98,7 +96,7 @@ public sealed class PrScanTools(IHttpContextAccessor http, RepoStore repos, Scan
             Repository = new { repo.Id, repo.Project, repo.Name }, PrId = pr_id,
             Scan = ScanJson(scan),
             ScanNote = unfinished ? "The latest scan has not finished, so it has no findings yet. Use get_scan_progress and ask again." : null,
-            OpenCount = open.Count, ReportOnlyCount = all.Count(v => v.IsReportOnly), Page = page, PageSize, Pages = pages, Findings = shown,
+            OpenCount = open.Count, ReportOnlyCount = loaded.ReportOnlyCount, Page = page, PageSize, Pages = pages, Findings = shown,
         });
     }
 
@@ -167,11 +165,11 @@ public sealed class PrScanTools(IHttpContextAccessor http, RepoStore repos, Scan
         return hits[0];
     }
 
-    private string ReportUrl(long scanId) => options.Value.PublicBaseUrl.TrimEnd('/') + "/scans/" + scanId;
+    private string ReportUrl(long scanId) => PrFindings.ReportUrl(options.Value, scanId);
 
     private object ScanJson(ScanRow s) => new
     {
-        s.Id, s.Status, Result = s.Status is ScanStatus.Succeeded or ScanStatus.Failed ? s.Status : null, s.GateResult, s.SourceCommit, TargetBranch = s.TargetRef,
+        s.Id, s.Status, Result = PrFindings.Result(s), s.GateResult, s.SourceCommit, TargetBranch = s.TargetRef,
         s.PrId, QueuedAt = s.QueuedAt, StartedAt = s.StartedAt, FinishedAt = s.FinishedAt, ReportUrl = ReportUrl(s.Id),
     };
 
@@ -187,7 +185,7 @@ public sealed class PrScanTools(IHttpContextAccessor http, RepoStore repos, Scan
         };
     }
 
-    private static string? Cap(string? s, int max = MaxText) => s is null ? null : s.Length <= max ? s : s[..max] + " [truncated]";
+    private static string? Cap(string? s, int max = MaxText) => PrFindings.Cap(s, max);
 
     private static string Serialize(object o) => JsonSerializer.Serialize(o, Json);
 }

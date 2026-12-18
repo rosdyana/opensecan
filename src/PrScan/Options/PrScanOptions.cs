@@ -14,6 +14,19 @@ public sealed class PrScanOptions
     public OsvOptions Osv { get; set; } = new();
     /// <summary>Development only: maps /dev-signin. Ignored (with a warning) in every other environment.</summary>
     public bool DevSignIn { get; set; }
+    public ExtensionOptions Extension { get; set; } = new();
+}
+
+public sealed class ExtensionOptions
+{
+    /// <summary>Origins (scheme://host[:port]) allowed to call /api/ext from a browser. Null means the origin of Ado:CollectionUrl.</summary>
+    public string[]? AllowedOrigins { get; set; }
+
+    public string[] EffectiveOrigins(AdoOptions ado)
+    {
+        if (AllowedOrigins is not null) return AllowedOrigins;
+        return Uri.TryCreate(ado.CollectionUrl, UriKind.Absolute, out var u) ? [u.GetLeftPart(UriPartial.Authority)] : [];
+    }
 }
 
 public sealed class AdoOptions
