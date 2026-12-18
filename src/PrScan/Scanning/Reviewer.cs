@@ -9,7 +9,7 @@ namespace PrScan.Scanning;
 
 public sealed record ReviewInput(
     string Title, string? Description, IReadOnlyList<DiffFile> Diff, IReadOnlyList<EarlierFinding> Earlier,
-    ILlmProvider Provider, ICodeReader Reader, ScanBudget Budget, IReadOnlyList<Skipped>? PreSkipped = null, IReadOnlyList<BuiltInNote>? BuiltIn = null);
+    ILlmProvider Provider, ICodeReader Reader, ScanBudget Budget, IReadOnlyList<Skipped>? PreSkipped = null, IReadOnlyList<BuiltInNote>? BuiltIn = null, string? Guidance = null);
 
 public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> log)
 {
@@ -32,7 +32,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
 
         var limits = input.Provider.Limits;
         var fixedCost = Batcher.Estimate(Prompts.System()) + 1500
-            + Batcher.Estimate(input.Title) + Math.Min(Batcher.Estimate(input.Description ?? ""), Prompts.MaxDescriptionChars / 3);
+            + Batcher.Estimate(input.Title) + Batcher.Estimate(input.Guidance ?? "") + Math.Min(Batcher.Estimate(input.Description ?? ""), Prompts.MaxDescriptionChars / 3);
         var budget = (int)(limits.ContextTokens * BatchContextShare) - fixedCost - EarlierReserveTokens;
         if (budget < 1000) throw new ScanFailedException("the model's context is too small for this tool");
         var parts = Batcher.Pack(kept, budget);
@@ -62,7 +62,7 @@ public sealed class Reviewer(IOptions<PrScanOptions> options, ILogger<Reviewer> 
             var paths = part.Files.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToList();
             var earlier = input.Earlier.Where(e => paths.Contains(e.File)).ToList();
             var user = Prompts.User(id, input.Title, input.Description, index, count, part.Files.Select(DiffParser.Render), earlier,
-                input.BuiltIn?.Where(b => paths.Contains(b.File)).ToList());
+                input.BuiltIn?.Where(b => paths.Contains(b.File)).ToList(), input.Guidance);
             // Exactly the findings the prompt lists (it shows at most 50 of each kind) may be named in known_id.
             var known = earlier.Where(e => !e.Waived).Take(Prompts.MaxListed).Concat(earlier.Where(e => e.Waived).Take(Prompts.MaxListed))
                 .ToDictionary(e => e.Id, e => e.File);

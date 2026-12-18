@@ -239,6 +239,7 @@ public sealed class ScanPublisher(
         if (scan.Trial)
             sb.Append("**Trial mode is on** for this repository: the status posted to the pull request is always succeeded, so this result does not block the PR.\n\n");
         foreach (var w in scan.WarningList) sb.Append("**Warning:** ").Append(MarkdownSanitizer.Neutralize(w)).Append("\n\n");
+        foreach (var i in scan.InfoList) sb.Append("**Note:** ").Append(MarkdownSanitizer.Neutralize(i)).Append("\n\n");
         sb.Append($"Checks that ran: {scan.Checks ?? runner.WhatRan(repo)}.\n\n");
         sb.Append($"The gate fails the PR on an open finding of severity **{repo.Gate}** or higher.\n\n");
         sb.Append("| Severity | Open |\n|---|---|\n");
