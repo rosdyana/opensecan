@@ -1,7 +1,7 @@
 namespace PrScan.Setup.Probes;
 
-/// <summary>The two Test connection actions of the setup wizard. Implements ISetupProbes once that interface is merged.</summary>
-public sealed class SetupProbes
+/// <summary>The two Test connection actions of the setup wizard.</summary>
+public sealed class SetupProbes : ISetupProbes
 {
     private readonly ProviderProbe _provider = new();
     private readonly AdoProbe _ado = new();

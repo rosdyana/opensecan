@@ -315,15 +315,13 @@ public class SetupTests
     }
 
     [Fact]
-    public async Task The_default_probes_say_not_available_yet()
+    public async Task The_real_probes_are_registered_and_refuse_bad_input_without_a_request()
     {
         await using var f = new SetupFixture();
         var probes = f.Get<ISetupProbes>();
-        Assert.IsType<NotAvailableSetupProbes>(probes);
-        var r = await probes.TestAdoAsync("https://ado.example/tfs/C", "pat", CancellationToken.None);
+        Assert.IsType<PrScan.Setup.Probes.SetupProbes>(probes);
+        var r = await probes.TestAdoAsync("http://ado.example/tfs/C", "pat", CancellationToken.None);
         Assert.False(r.Ok);
-        Assert.Contains("not available yet", r.Message);
-        Assert.False((await probes.TestProviderAsync(new ProviderOptions(), CancellationToken.None)).Ok);
     }
 
     [Fact]

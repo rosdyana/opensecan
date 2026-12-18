@@ -1,3 +1,4 @@
+using PrScan.Setup;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using PrScan.Options;

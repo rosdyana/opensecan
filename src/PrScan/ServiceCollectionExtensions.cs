@@ -27,7 +27,7 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<SetupAttempts>();
         s.AddSingleton<SetupProof>();
         s.AddSingleton<IAppRestarter, HostAppRestarter>();
-        s.AddSingleton<ISetupProbes, NotAvailableSetupProbes>(); // replaced by the real probes
+        s.AddSingleton<ISetupProbes, PrScan.Setup.Probes.SetupProbes>();
         s.AddSingleton<SettingsStore>();
         s.AddSingleton<SettingsEditor>();
         s.AddHostedService<SetupCodeService>(); // after the migration service: it asks the users table
