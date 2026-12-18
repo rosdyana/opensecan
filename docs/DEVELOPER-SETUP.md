@@ -111,7 +111,7 @@ files and run tests and `git diff` without asking, and it does not include `requ
 3. Claude lists the findings, says which are real, fixes those, and runs the tests.
 4. Read the diff. Run the tests yourself if you like.
 5. Commit and push yourself. Claude does not.
-6. Ask for a rescan: the Rescan button in the PrScan web report, or ask Claude to call `request_rescan` (Reviewer role).
+6. Ask for a rescan: the "Re-scan current commit" button in the PrScan web report, or ask Claude to call `request_rescan` (Reviewer role).
 
 ## Troubleshooting
 
