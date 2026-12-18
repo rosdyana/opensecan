@@ -42,7 +42,7 @@
   <a href="~/">Reset</a>
 </form>
 
-<p>@Model.Total scan(s)</p>
+<p>@Model.Total scan(s)@if (Model.Repo is not null) { <text> · <a asp-page="/Trends/Repo" asp-route-id="@Model.Repo">Trends of this repository</a></text> } · <a asp-page="/Trends/Index">Trends of all repositories</a></p>
 
 @if (Model.Rows.Count == 0)
 {

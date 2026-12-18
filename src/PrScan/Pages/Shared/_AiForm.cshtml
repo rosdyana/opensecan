@@ -31,6 +31,12 @@
       <label class="only-foundry">Model or deployment names (comma separated)
         <input type="text" name="Ai.Providers[@i].ModelNames" value="@p.ModelNames" autocomplete="off">
       </label>
+      <label>Input price per million tokens (optional, for the cost estimate on the trends page)
+        <input type="text" inputmode="decimal" name="Ai.Providers[@i].InputPrice" value="@p.InputPrice" autocomplete="off">
+      </label>
+      <label>Output price per million tokens (optional, same currency)
+        <input type="text" inputmode="decimal" name="Ai.Providers[@i].OutputPrice" value="@p.OutputPrice" autocomplete="off">
+      </label>
       @if (Model.ProviderProbes.TryGetValue(i, out var probe) && probe.Ok && probe.Models.Count > 0)
       {
         <label class="only-openai">Model (from the list the test found)

@@ -1,0 +1,31 @@
+@page "/trends"
+@model PrScan.Pages.Trends.IndexModel
+@{
+    ViewData["Title"] = "Trends";
+    string Rate(double? r) => r is null ? "-" : (r.Value * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%";
+}
+<h1>Trends</h1>
+<p class="lead">The last 4 ISO weeks (UTC) of every enabled repository. Open a repository for 12 weeks with charts.</p>
+<p class="muted">The pass rate counts scans that passed or failed the gate; errors, superseded and outdated scans are left out. Open findings are those still open in the stored scans, including pull requests that have been closed since.</p>
+@if (Model.Rows.Count == 0)
+{
+  <p>No repository is enabled.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">Last 4 weeks per repository</caption>
+    <thead><tr><th scope="col">Repository</th><th scope="col">Pass rate</th><th scope="col">Scans</th><th scope="col">Open findings</th><th scope="col">AI tokens</th></tr></thead>
+    <tbody>
+      @foreach (var r in Model.Rows)
+      {
+        <tr>
+          <th scope="row"><a asp-page="/Trends/Repo" asp-route-id="@r.Repo.Id">@r.Repo.Project / @r.Repo.Name</a></th>
+          <td>@Rate(r.Last4.PassRate)</td><td>@r.Last4.Scans</td><td>@r.OpenFindings</td><td>@Fmt.Number(r.Last4.Tokens)</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}

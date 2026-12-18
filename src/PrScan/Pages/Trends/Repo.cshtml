@@ -1,0 +1,104 @@
+@page "/repos/{id}/trends"
+@model PrScan.Pages.Trends.RepoModel
+@using PrScan.Data
+@using PrScan.Scanning
+@{
+    ViewData["Title"] = "Trends " + Model.Repo.Name;
+    var weeks = Model.Weeks;
+    var labels = weeks.Select(w => w.Label).ToList();
+    string Rate(double? r) => r is null ? "-" : (r.Value * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%";
+    string Money(decimal? m) => m is null ? "-" : m.Value.ToString("N2", System.Globalization.CultureInfo.InvariantCulture);
+    var sevs = Severities.All;
+}
+<h1>Trends: @Model.Repo.Project / @Model.Repo.Name</h1>
+<p class="lead">The last 12 ISO weeks (Monday to Sunday, UTC), by the time a scan finished. <a asp-page="/Trends/Index">All repositories</a></p>
+<p class="muted">The pass rate counts scans that passed or failed the gate. Scans that ended in an error and scans that were superseded or outdated by a newer commit are left out of it (their tokens still count). Findings and scans older than the retention period are gone, so the oldest weeks can be incomplete.</p>
+
+<h2>Last 4 weeks compared with the 4 weeks before</h2>
+<div class="tiles">
+  <div class="tile"><h3>Pass rate</h3><p class="big">@Rate(Model.Recent.PassRate)</p><p class="muted">before: @Rate(Model.Previous.PassRate)</p></div>
+  <div class="tile"><h3>Scans</h3><p class="big">@Model.Recent.Scans</p><p class="muted">before: @Model.Previous.Scans</p></div>
+  <div class="tile"><h3>New findings</h3><p class="big">@Model.Recent.NewFindings</p><p class="muted">before: @Model.Previous.NewFindings</p></div>
+  <div class="tile"><h3>Fixed findings</h3><p class="big">@Model.Recent.Fixed</p><p class="muted">before: @Model.Previous.Fixed</p></div>
+  <div class="tile"><h3>AI tokens</h3><p class="big">@Fmt.Number(Model.Recent.Tokens)</p><p class="muted">before: @Fmt.Number(Model.Previous.Tokens)</p></div>
+  @if (Model.AnyPrice)
+  {
+    <div class="tile"><h3>Estimated cost</h3><p class="big">@Money(Model.Recent.Cost)</p><p class="muted">before: @Money(Model.Previous.Cost)</p></div>
+  }
+</div>
+
+<h2>Scans and pass rate</h2>
+@TrendChart.Bars("c-pass", "Pass rate per week in percent", labels,
+    [new ChartSeries("pass rate", "bar-ok", weeks.Select(w => w.PassRate is null ? 0d : w.PassRate.Value * 100).ToList())], percent: true)
+<div class="scroll">
+<table>
+  <caption class="sr">Scans and pass rate per week</caption>
+  <thead><tr><th scope="col">Week</th><th scope="col">From (UTC)</th><th scope="col">Scans</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Pass rate</th></tr></thead>
+  <tbody>
+    @foreach (var w in weeks)
+    {
+      <tr><th scope="row">@w.Label</th><td>@w.Start.ToString("yyyy-MM-dd")</td><td>@w.Scans</td><td>@w.Passed</td><td>@w.Failed</td><td>@Rate(w.PassRate)</td></tr>
+    }
+  </tbody>
+</table>
+</div>
+
+<h2>New findings by severity</h2>
+<p class="muted">Counted in the week of the scan that first reported the finding. Problems that already existed before the PR are not included.</p>
+@TrendChart.Bars("c-new", "New findings per week by severity", labels,
+    [.. sevs.Reverse().Select(s => new ChartSeries(s, "bar-" + s, weeks.Select(w => (double)w.NewBySeverity[s]).ToList()))])
+<p class="legend">@foreach (var s in sevs) { <span class="sev sev-@s">@s</span> }</p>
+<div class="scroll">
+<table>
+  <caption class="sr">New findings per week by severity</caption>
+  <thead><tr><th scope="col">Week</th>@foreach (var s in sevs) { <th scope="col" class="sevhead">@s</th> }<th scope="col">Total</th></tr></thead>
+  <tbody>
+    @foreach (var w in weeks)
+    {
+      <tr><th scope="row">@w.Label</th>@foreach (var s in sevs) { <td>@w.NewBySeverity[s]</td> }<td>@w.NewFindings</td></tr>
+    }
+  </tbody>
+</table>
+</div>
+
+<h2>Findings fixed</h2>
+<p class="muted">Counted in the week of the scan that saw the finding fixed.</p>
+@TrendChart.Bars("c-fixed", "Fixed findings per week", labels, [new ChartSeries("fixed", "bar-ok", weeks.Select(w => (double)w.Fixed).ToList())])
+<div class="scroll">
+<table>
+  <caption class="sr">Fixed findings per week</caption>
+  <thead><tr><th scope="col">Week</th><th scope="col">Fixed</th><th scope="col">New</th></tr></thead>
+  <tbody>
+    @foreach (var w in weeks)
+    {
+      <tr><th scope="row">@w.Label</th><td>@w.Fixed</td><td>@w.NewFindings</td></tr>
+    }
+  </tbody>
+</table>
+</div>
+
+<h2>AI tokens@(Model.AnyPrice ? " and estimated cost" : "")</h2>
+@if (Model.AnyPrice)
+{
+  <p class="muted">The cost is tokens times the price per million set for the provider each scan used (Settings, AI providers). It has no currency: it is in the unit of the prices you entered. A week marked "partial" also used a provider without a price, or one that was removed since.</p>
+}
+else
+{
+  <p class="muted">No provider has a price set. Enter the input and output price per million tokens in Settings, AI providers, to see an estimated cost here.</p>
+}
+@TrendChart.Bars("c-tokens", "AI tokens per week, input and output", labels,
+    [new ChartSeries("input tokens", "bar-in", weeks.Select(w => (double)w.InputTokens).ToList()),
+     new ChartSeries("output tokens", "bar-out", weeks.Select(w => (double)w.OutputTokens).ToList())], unit: "tokens")
+<p class="legend"><span class="key bar-in" aria-hidden="true"></span> input <span class="key bar-out" aria-hidden="true"></span> output</p>
+<div class="scroll">
+<table>
+  <caption class="sr">AI tokens per week</caption>
+  <thead><tr><th scope="col">Week</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th>@if (Model.AnyPrice) { <th scope="col">Estimated cost</th> }</tr></thead>
+  <tbody>
+    @foreach (var w in weeks)
+    {
+      <tr><th scope="row">@w.Label</th><td>@Fmt.Number(w.InputTokens)</td><td>@Fmt.Number(w.OutputTokens)</td>@if (Model.AnyPrice) { <td>@Money(w.Cost)@(w.CostPartial ? " (partial)" : "")</td> }</tr>
+    }
+  </tbody>
+</table>
+</div>

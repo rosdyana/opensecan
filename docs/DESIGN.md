@@ -467,6 +467,15 @@ F42 `007_notifications.sql`. F38 needs no table.
   new findings by severity, findings fixed, AI input/output tokens and estimated cost when a price is configured per
   provider (`InputPricePerMillion`, `OutputPricePerMillion`, optional, currency-less). Charts are server-rendered HTML/CSS
   (CSP allows no inline script); tables as the accessible fallback. Viewer and up.
+  *Built:* `/repos/{id}/trends` (12 weeks, tiles for the last 4 weeks against the 4 before, SVG bar charts with attributes and CSS
+  classes only because the CSP also forbids inline `style`, a table under each chart) and `/trends` (all enabled repos, last 4
+  weeks, open findings, tokens). No migration was needed (`005_trends.sql` is not created). Weeks are grouped in SQL by the Monday of
+  the ISO week of `finished_at` (UTC). Differences worth knowing: "fixed" has no timestamp in the schema, so a fixed finding counts in
+  the week of the scan in `last_scan_id`; findings brought by older code (`existing=1`) are not counted as new or fixed; the cost uses
+  the provider name each scan stored (falls back to the repo's/default provider when empty) and a week that also used an unpriced or
+  removed provider shows "(partial)". Prices are entered in the AI provider form (Settings and the wizard) and saved as
+  `PrScan:Providers:<name>:InputPricePerMillion` / `OutputPricePerMillion`; blank removes them. Retention clean-up deletes old scans and
+  findings, so weeks older than `RetentionDays` can be incomplete.
 - **F41 ask the AI.** A person replies in a PrScan finding thread with a comment that starts with `/ask` (`/ask why is
   this a problem?`). Picked up by a new service hook event "Pull request commented on" (same hook endpoint and secret)
   and by the poller as a fallback. PrScan answers in the same thread using the repo's provider, the finding, and the

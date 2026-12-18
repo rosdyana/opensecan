@@ -42,7 +42,7 @@ else
           <td>@(r.BuiltInOnly ? "built-in only" : "AI review") @(r.DisabledScannerSet.Count > 0 ? $"({r.DisabledScannerSet.Count} check(s) off)" : "")</td>
           <td>@(r.QualityGate ? "yes" : "no")</td>
           <td>@(r.ScanDrafts ? "scanned" : "skipped")</td>
-          <td><a asp-page="/Admin/Repos/Edit" asp-route-id="@r.Id">Edit<span class="sr"> @r.Project / @r.Name</span></a></td>
+          <td><a asp-page="/Admin/Repos/Edit" asp-route-id="@r.Id">Edit<span class="sr"> @r.Project / @r.Name</span></a> <a asp-page="/Trends/Repo" asp-route-id="@r.Id">Trends<span class="sr"> @r.Project / @r.Name</span></a></td>
         </tr>
       }
     </tbody>
