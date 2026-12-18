@@ -15,7 +15,7 @@ Technical details are in [DESIGN.md](DESIGN.md).
 | B | Sign-in, roles, web pages, IIS install | F24-F29, F33, F51-F53, F77-F79 | |
 | C | First run on the real server, in trial mode | Checklist below | |
 | M2 | MCP server and `/fix-pr` | F43-F50 | |
-| M3 | Azure DevOps extension | F34-F37 | |
+| M3 | Azure DevOps extension | F34-F37 | built 2026-12-18, not yet run in Azure DevOps |
 | M4 | Later | F38-F42 | |
 
 A feature is ticked only after its code is reviewed and its tests pass.
@@ -179,10 +179,13 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
   `/fix-pr` on a real PR, and the Windows certificate steps of the guide.
 
 ### Milestone 3: Azure DevOps extension
-- [ ] F34 **AI Scan** tab on the PR: result, findings, report link
-- [ ] F35 Re-scan button in the tab
-- [ ] F36 Page under Repos listing recent scans
-- [ ] F37 `.vsix` build script and upload guide
+- [x] F34 **AI Scan** tab on the PR: result, findings, report link (built; not yet run in Azure DevOps)
+- [x] F35 Re-scan button in the tab (opens the report, where the Reviewer role is checked; built, not yet run in Azure DevOps)
+- [x] F36 Page under Repos listing recent scans (built; not yet run in Azure DevOps)
+- [x] F37 `.vsix` build script and upload guide (docs/EXTENSION.md)
+  - Trial checks on the real server: Azure DevOps Server version (Help, About); the upload menu path; that the tab finds the
+    pull request id (the SDK sample does not show it); SDK 5.0.0 on-prem (fallback 4.2.0, no code change); the extension
+    frame's origin for `PrScan:Extension:AllowedOrigins`; that PrScan accepts the user's token; CSP violations in the console
 
 ### Milestone 4: later
 - [ ] F38 Per-repo rules file, read from the target branch so a PR cannot weaken its own rules
