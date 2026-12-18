@@ -16,7 +16,7 @@ Technical details are in [DESIGN.md](DESIGN.md).
 | C | First run on the real server, in trial mode | Checklist below | Waiting for the server |
 | M2 | MCP server and `/fix-pr` | F43-F50 | Done, checked with Claude Code against a local app |
 | M3 | Azure DevOps extension | F34-F37 | built 2026-12-18, not yet run in Azure DevOps |
-| M4 | Later | F38-F42 | |
+| M4 | Rules file, false positives, trends, ask the AI, notifications | F38-F42 | built 2026-12-18, tested on simulated servers only |
 
 A feature is ticked only after its code is reviewed and its tests pass.
 
