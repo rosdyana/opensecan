@@ -68,6 +68,8 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
             Need(p.MaxOutputTokens >= 256 && p.MaxOutputTokens < p.ContextTokens, $"{k}:MaxOutputTokens must be 256 and below ContextTokens");
             Need(p.MaxParallelRequests is null or (>= 1 and <= 32), $"{k}:MaxParallelRequests must be between 1 and 32");
             Need(Efforts.Contains(p.Effort ?? "", StringComparer.OrdinalIgnoreCase), $"{k}:Effort must be one of: {string.Join(", ", Efforts)}");
+            Need(p.InputPricePerMillion is null or >= 0, $"{k}:InputPricePerMillion must be 0 or more");
+            Need(p.OutputPricePerMillion is null or >= 0, $"{k}:OutputPricePerMillion must be 0 or more");
             Need(p.RequestTimeoutSeconds >= 1, $"{k}:RequestTimeoutSeconds must be at least 1");
             switch (p.Type)
             {

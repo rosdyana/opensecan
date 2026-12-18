@@ -37,6 +37,7 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<RepoStore>();
         s.AddSingleton<ScanStore>();
         s.AddSingleton<FindingStore>();
+        s.AddSingleton<TrendStore>();
         s.AddSingleton<AuditStore>();
         s.AddSingleton<AccessTokenStore>();
 

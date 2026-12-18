@@ -66,3 +66,16 @@ fieldset { border: 1px solid var(--line); border-radius: 4px; padding: .5rem .75
 /* AI provider form: show only the fields of the selected type. Without :has() support everything stays visible. */
 fieldset:has(select[name$=".Type"] option[value="Foundry"]:checked) .only-openai { display: none; }
 fieldset:has(select[name$=".Type"] option[value="OpenAI"]:checked) .only-foundry { display: none; }
+
+/* Trends (F40): charts are SVG with classes only, since the CSP allows no inline style */
+.chart { display: block; width: 100%; max-width: 40rem; height: auto; margin: .5rem 0; color: var(--fg); }
+.chart .axis { opacity: .5; }
+.bar-ok { fill: var(--ok); } .bar-critical, .bar-high { fill: var(--bad); } .bar-medium { fill: var(--warn); } .bar-low { fill: var(--info); }
+.bar-in { fill: var(--link); } .bar-out { fill: var(--warn); }
+.key { display: inline-block; width: .9rem; height: .9rem; vertical-align: -.1rem; margin-left: .6rem; background: currentColor; }
+.key.bar-in { color: var(--link); } .key.bar-out { color: var(--warn); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .75rem; margin: .5rem 0; }
+.tile { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: .5rem .75rem; }
+.tile h3 { margin: 0; font-size: .9rem; color: var(--muted); font-weight: 600; }
+.tile p { margin: 0; } .tile .big { font-size: 1.6rem; font-weight: 700; }
+.legend { margin: 0 0 .5rem; }

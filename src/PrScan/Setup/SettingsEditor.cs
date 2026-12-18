@@ -26,6 +26,8 @@ public sealed class ProviderForm
     public string Model { get; set => field = value ?? ""; } = "";
     /// <summary>Foundry: model or deployment names, comma separated (what the test connection tries).</summary>
     public string ModelNames { get; set => field = value ?? ""; } = "";
+    public string InputPrice { get; set => field = value ?? ""; } = "";
+    public string OutputPrice { get; set => field = value ?? ""; } = "";
     public bool Remove { get; set; }
     public bool HasKey { get; set; }
 }
@@ -54,7 +56,7 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
     [GeneratedRegex("^[A-Za-z0-9_-]{1,40}$")] private static partial Regex NameRx();
 
     // Keys of the form that the editor owns for one provider; any other stored key of that provider is carried over.
-    private static readonly string[] ProviderKeys = ["Type", "BaseUrl", "Resource", "ApiKey", "Model"];
+    private static readonly string[] ProviderKeys = ["Type", "BaseUrl", "Resource", "ApiKey", "Model", "InputPricePerMillion", "OutputPricePerMillion"];
 
     public EntraForm EntraFromOptions()
     {
@@ -75,8 +77,22 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
             {
                 Name = p.Key, Type = p.Value.Type, Resource = p.Value.Resource ?? "", BaseUrl = p.Value.BaseUrl ?? "",
                 Model = p.Value.Model, ModelNames = p.Value.Model, HasKey = !string.IsNullOrEmpty(p.Value.ApiKey),
+                InputPrice = Price(p.Value.InputPricePerMillion), OutputPrice = Price(p.Value.OutputPricePerMillion),
             })],
         };
+    }
+
+    private static string Price(decimal? v) => v?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    /// <summary>Blank means no price. A price is a number of 0 or more; a comma is read as the decimal separator.</summary>
+    private static bool TryPrice(string text, out decimal? value)
+    {
+        value = null;
+        var t = text.Trim().Replace(',', '.');
+        if (t.Length == 0) return true;
+        if (!decimal.TryParse(t, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var d) || d < 0) return false;
+        value = d;
+        return true;
     }
 
     public AdoForm AdoFromOptions()
@@ -215,6 +231,11 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
                     if (!url.TrimEnd('/').EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) errors.Add($"Provider '{name}': the base URL must end with /v1.");
                     d[k + "BaseUrl"] = url;
                     d[k + "Model"] = p.Model.Trim();
+                }
+                foreach (var (key, text) in new[] { ("InputPricePerMillion", p.InputPrice), ("OutputPricePerMillion", p.OutputPrice) })
+                {
+                    if (!TryPrice(text, out var price)) errors.Add($"Provider '{name}': {key} must be a number of 0 or more, or empty.");
+                    else if (price is not null) d[k + key] = price.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 }
                 var eff = EffectiveProvider(name, old);
                 var loopback = p.Type == "OpenAI" && Uri.TryCreate(p.BaseUrl.Trim(), UriKind.Absolute, out var bu) && bu.IsLoopback; // a local server may have no key

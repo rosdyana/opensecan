@@ -190,7 +190,7 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
 ### Milestone 4: later
 - [ ] F38 Per-repo rules file, read from the target branch so a PR cannot weaken its own rules
 - [ ] F39 Mark as false positive, remembered for that repo
-- [ ] F40 Trends per repo: findings, pass rate, token cost
+- [x] F40 Trends per repo: findings, pass rate, token cost
 - [ ] F41 Reply to a comment to ask the AI about a finding
 - [ ] F42 Email or Teams notification
 
