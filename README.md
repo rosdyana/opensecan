@@ -81,3 +81,9 @@ PRSCAN_URL=https://your-prscan-host npm run package   # writes ../out/*.vsix
 - [docs/DEVELOPER-SETUP.md](docs/DEVELOPER-SETUP.md): connect Claude Code through MCP and use `/fix-pr`.
 
 Secrets belong in `appsettings.Production.json` or environment variables. Git ignores that file; never commit it.
+
+## License
+
+[Apache License 2.0](LICENSE). Contributions are welcome. If you redistribute this project or build on it, keep the
+[NOTICE](NOTICE) file (credit to the original author) and the license, and state the files you changed.
+Contributions sent to this repository are accepted under the same license.
