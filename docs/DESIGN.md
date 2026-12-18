@@ -482,7 +482,8 @@ F42 `007_notifications.sql`. F38 needs no table.
 - **F40 trends.** Page per repo (linked from the start page and repo admin): last 12 weeks, per week: scans, pass rate,
   new findings by severity, findings fixed, AI input/output tokens and estimated cost when a price is configured per
   provider (`InputPricePerMillion`, `OutputPricePerMillion`, optional, currency-less). Charts are server-rendered HTML/CSS
-  (CSP allows no inline script); tables as the accessible fallback. Viewer and up.
+  (CSP allows no inline script); tables as the accessible fallback. Viewer and up. Tokens and cost include the AI answers
+  to `/ask` (F41, from `ask_replies`), which never count as scans.
   *Built:* `/repos/{id}/trends` (12 weeks, tiles for the last 4 weeks against the 4 before, SVG bar charts with attributes and CSS
   classes only because the CSP also forbids inline `style`, a table under each chart) and `/trends` (all enabled repos, last 4
   weeks, open findings, tokens). No migration was needed (`005_trends.sql` is not created). Weeks are grouped in SQL by the Monday of
@@ -575,7 +576,8 @@ Four read-only reviews (auth and pages, Azure DevOps/git/secrets, AI pipeline, p
   OpenAI-compatible answer is capped at 8 MB and a malformed answer is an `LlmException`; its BaseUrl must be https unless it is
   loopback or `AllowInsecureHttp` is set, and may not hold credentials.
 - Web: denied access and failed hook sign-ins are logged (user, path, remote IP); the hook is rate limited per IP
-  (`Ado:HookRequestsPerMinute`, default 60); audit entries carry the Entra object id; the production example sets `AllowedHosts`.
+  (`Ado:HookRequestsPerMinute`, default 60; requests with valid hook credentials get ten times that in their own partition,
+  because the F41 comment event fires on every PR comment); audit entries carry the Entra object id; the production example sets `AllowedHosts`.
 
 Accepted, not changed:
 - A "fixed" verdict of the earlier-findings check needs only some change in the PR since the finding was last seen, not a change

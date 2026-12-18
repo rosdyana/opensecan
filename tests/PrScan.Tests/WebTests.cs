@@ -120,18 +120,29 @@ public class HookTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Hook_answers_429_after_the_per_minute_limit()
+    public async Task Hook_answers_429_after_the_per_minute_limit_and_signed_in_hooks_get_ten_times_it()
     {
         var url = "/hooks/azure-devops";
-        var c = _f.Client();
+        var anon = _f.Client(null);
         HttpStatusCode last = default;
-        var accepted = 0;
+        var refused = 0;
         for (var i = 0; i < 70; i++)
+        {
+            last = (await anon.PostAsync(url, Payload("unknown-repo", 1))).StatusCode;
+            if (last == HttpStatusCode.Unauthorized) refused++;
+        }
+        Assert.Equal(60, refused);
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+
+        // Valid hooks from the same address have their own, larger allowance: a busy comment stream does not crowd out PR events.
+        var c = _f.Client();
+        var accepted = 0;
+        for (var i = 0; i < 610; i++)
         {
             last = (await c.PostAsync(url, Payload("unknown-repo", 1))).StatusCode;
             if (last == HttpStatusCode.Accepted) accepted++;
         }
-        Assert.Equal(60, accepted);
+        Assert.Equal(600, accepted);
         Assert.Equal(HttpStatusCode.TooManyRequests, last);
     }
 

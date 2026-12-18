@@ -90,6 +90,13 @@ public sealed class TrendStore(Db db, TimeProvider time, IOptions<PrScanOptions>
             $"FROM scans WHERE finished_at IS NOT NULL AND finished_at>=$from AND status IN ('succeeded','failed','error','superseded','outdated'){string.Format(repoFilter, "scans")} " +
             "GROUP BY repo_id, 2, status, 4",
             r => new ScanAgg(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetInt64(5), r.GetInt64(6)), args, ct: ct);
+        // AI answers to "/ask" in finding threads (F41) use tokens outside any scan: added as rows of their own status, so they
+        // count for tokens and cost but never for the number of scans or the pass rate.
+        scans.AddRange(await Sql.QueryAsync(c,
+            $"SELECT repo_id, {WeekOf("answered_at")}, 'ask', COALESCE(provider,''), 0, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) " +
+            $"FROM ask_replies WHERE answered_at>=$from AND (input_tokens>0 OR output_tokens>0){string.Format(repoFilter, "ask_replies")} " +
+            "GROUP BY repo_id, 2, 4",
+            r => new ScanAgg(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetInt64(5), r.GetInt64(6)), args, ct: ct));
 
         var wf = WeekOf("COALESCE(s.finished_at, s.queued_at)");
         var created = await Sql.QueryAsync(c,

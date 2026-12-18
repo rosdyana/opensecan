@@ -58,6 +58,18 @@ public class TrendTests(SharedPages shared) : IClassFixture<SharedPages>
     }
 
     [Fact]
+    public async Task Ask_answers_add_tokens_but_not_scans()
+    {
+        var repo = await NewRepoAsync();
+        await ScanAsync(repo, "succeeded", Ts(2027, 1, 5), 10, 5);
+        var at = DateTimeOffset.Parse(Ts(2027, 1, 6), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(await F.Get<AskStore>().TryAddAsync(repo, 1, 100, 1, "answer", "Alice", at, "local", "m", 300, 40));
+        var w = (await F.Get<TrendStore>().WeeklyAsync(repo, Now))[^1];
+        Assert.Equal((1, 1, 0), (w.Scans, w.Passed, w.Failed));
+        Assert.Equal((310L, 45L), (w.InputTokens, w.OutputTokens));
+    }
+
+    [Fact]
     public async Task Pass_rate_leaves_out_errors_superseded_and_outdated_scans()
     {
         var repo = await NewRepoAsync();

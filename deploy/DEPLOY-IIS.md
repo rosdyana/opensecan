@@ -125,7 +125,7 @@ Only what the app needs to start:
 - `PublicBaseUrl`: the address people open, including the application path, `https` only.
 - `AllowedHosts` (top level, outside `PrScan`): the host name from `PublicBaseUrl` (no scheme or path) plus `localhost`, separated by `;`. `localhost` is needed by the IIS warm-up and the install script's final check. Requests with another `Host` header are refused; the app does not start while a `FILL-IN` placeholder is left.
 - `DataDirectory`: the same folder as `-DataDir`.
-- Optional: `PrScan:Ado:HookRequestsPerMinute` (default 60): the hook is rate limited per remote address, and Azure DevOps Server posts every project's hooks from one address. Raise it if many PRs are pushed at once; a refused hint is not lost, because polling picks the PR up.
+- Optional: `PrScan:Ado:HookRequestsPerMinute` (default 60): the hook is rate limited per remote address, and Azure DevOps Server posts every project's hooks from one address. Requests with the hook credentials get ten times this (600 a minute by default), because the "Pull request commented on" subscription posts on every comment. Raise it if many PRs are pushed at once; a refused hint is not lost, because polling picks the PR up.
 - Optional: the `Osv` block (next section).
 
 Older installs that still have `Entra`, `Ado` and `Providers` here keep working. Do not commit this file.

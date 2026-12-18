@@ -38,7 +38,7 @@ public sealed class AdoOptions
     public string ApiVersion { get; set; } = "7.1";
     public string HookUser { get; set; } = "";
     public string HookPassword { get; set; } = "";
-    /// <summary>Hook requests allowed per remote IP and minute; more get 429.</summary>
+    /// <summary>Hook requests without valid credentials allowed per remote IP and minute (more get 429); requests with the hook credentials get ten times this.</summary>
     public int HookRequestsPerMinute { get; set; } = 60;
     public int PollSeconds { get; set; } = 30;
     public int RetryBaseDelayMs { get; set; } = 500;

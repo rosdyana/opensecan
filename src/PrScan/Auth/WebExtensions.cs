@@ -169,14 +169,22 @@ public static class WebExtensions
         s.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            o.AddPolicy(HookEndpoint.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
-                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = Math.Max(1, ctx.RequestServices.GetRequiredService<IOptions<PrScanOptions>>().Value.Ado.HookRequestsPerMinute),
-                    Window = TimeSpan.FromMinutes(1),
-                    QueueLimit = 0,
-                }));
+            // Azure DevOps posts every hook (PR created/updated and, since F41, every PR comment) from one address, so requests that
+            // carry the hook credentials get ten times the limit in their own partition; requests without them keep the base limit.
+            o.AddPolicy(HookEndpoint.RateLimitPolicy, ctx =>
+            {
+                var ado = ctx.RequestServices.GetRequiredService<IOptions<PrScanOptions>>().Value.Ado;
+                var authed = HookEndpoint.Authorized(ctx.Request.Headers.Authorization.ToString(), ado);
+                var limit = Math.Max(1, ado.HookRequestsPerMinute);
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    (authed ? "hook:" : "anon:") + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = authed ? limit * 10 : limit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                    });
+            });
             ExtApi.AddRateLimit(o);
         });
 

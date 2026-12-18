@@ -128,6 +128,10 @@ public class ExtApiTests : IAsyncLifetime
         Assert.True(j.GetProperty("queued").GetBoolean());
         Assert.Equal("queued", j.GetProperty("status").GetString());
         Assert.StartsWith("https://prscan.test/app/scans/", j.GetProperty("reportUrl").GetString());
+        // The tab's next read shows the queued scan, so it keeps refreshing until the result is in.
+        var (_, now) = await GetJsonAsync(c, $"/api/ext/pr?repositoryId={Repo}&pullRequestId={prId}");
+        Assert.Equal("queued", now.GetProperty("scan").GetProperty("status").GetString());
+        Assert.Equal(j.GetProperty("scanId").GetInt64(), now.GetProperty("scan").GetProperty("id").GetInt64());
         // A second press while that scan waits queues nothing.
         Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsync(url, null)).StatusCode);
         var audit = await _f.Get<AuditStore>().ListAsync(50, 0, default);

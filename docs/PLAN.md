@@ -199,7 +199,8 @@ Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's P
     read code at the PR's latest commit (the bare repo fetch works from the ask worker); a repo with the built-in checks
     only answers "AI is not enabled"; the 6th question in a thread gets the limit notice once. The queue is in memory: a
     hook that arrives when the process does not hold the worker lock, or just before a restart, is lost, so with
-    `PollSeconds=0` such a question is never answered; keep polling on (check that a question is answered after a restart)
+    `PollSeconds=0` such a question is never answered; keep polling on (check that a question is answered after a restart);
+    after turning the comment event on, check the IIS log for hook 429 answers on busy days
 - [x] F42 Email or Teams notification (built; not yet run against a real relay or Teams)
   - Trial checks on the real server: the SMTP relay (port, security, whether it needs a login, that the from address is accepted and
     that its certificate is trusted by Windows); "Send test email" and a real gate failure arriving in an inbox; a Teams Workflows
