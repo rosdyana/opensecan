@@ -1,0 +1,64 @@
+{
+  "manifestVersion": 1,
+  "id": "prscan",
+  "publisher": "prscan-internal",
+  "version": "0.1.0",
+  "name": "PrScan",
+  "description": "Shows PrScan results on pull requests (AI Scan tab) and recent scans under Repos.",
+  "public": false,
+  "categories": [
+    "Azure Repos"
+  ],
+  "targets": [
+    {
+      "id": "Microsoft.VisualStudio.Services"
+    }
+  ],
+  "icons": {
+    "default": "images/icon.png"
+  },
+  "scopes": [
+    "vso.code"
+  ],
+  "files": [
+    {
+      "path": "dist",
+      "addressable": true
+    },
+    {
+      "path": "css",
+      "addressable": true
+    },
+    {
+      "path": "images",
+      "addressable": true
+    }
+  ],
+  "contributions": [
+    {
+      "id": "pr-tab",
+      "type": "ms.vss-web.tab",
+      "description": "PrScan result for the pull request",
+      "targets": [
+        "ms.vss-code-web.pr-tabs"
+      ],
+      "properties": {
+        "name": "AI Scan",
+        "uri": "dist/pr-tab.html"
+      }
+    },
+    {
+      "id": "repo-hub",
+      "type": "ms.vss-web.hub",
+      "description": "Recent PrScan scans of the repository",
+      "targets": [
+        "ms.vss-code-web.code-hub-group"
+      ],
+      "properties": {
+        "name": "PrScan",
+        "order": 100,
+        "uri": "dist/repo-hub.html"
+      }
+    }
+  ]
+}

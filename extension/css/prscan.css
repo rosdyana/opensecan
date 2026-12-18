@@ -1,0 +1,56 @@
+/* Uses the variables the Azure DevOps SDK injects with applyTheme; every one has a fallback. */
+:root {
+  --ps-bg: var(--background-color, #ffffff);
+  --ps-text: var(--text-primary-color, #1a1a1a);
+  --ps-muted: var(--text-secondary-color, #605e5c);
+  --ps-border: var(--border-subtle-color, #d0d0d0);
+  --ps-hover: var(--component-grid-row-hover-background, rgba(128, 128, 128, 0.12));
+  --ps-accent: var(--communication-background, #0078d4);
+  --ps-on-accent: var(--text-on-communication-background, #ffffff);
+  --ps-focus: var(--focus-border-color, #0078d4);
+}
+html, body { margin: 0; background: var(--ps-bg); color: var(--ps-text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+#root { padding: 16px 20px; max-width: 1100px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
+.muted { color: var(--ps-muted); }
+.mono { font-family: Consolas, "Courier New", monospace; font-size: 13px; }
+
+.summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; }
+.summary .label { color: var(--ps-muted); }
+
+.badge { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 600; border: 1px solid currentColor; }
+.badge-passed { color: #107c10; }
+.badge-failed { color: #d13438; }
+.badge-error { color: #d13438; }
+.badge-running { color: #0078d4; }
+.badge-none { color: var(--ps-muted); }
+
+.sev { font-weight: 600; text-transform: capitalize; }
+.sev-critical { color: #d13438; }
+.sev-high { color: #c4510b; }
+.sev-medium { color: #9a6700; }
+.sev-low { color: var(--ps-muted); }
+.counts { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0; margin: 0 0 12px; }
+
+table.grid { width: 100%; border-collapse: collapse; margin: 8px 0; }
+table.grid caption { text-align: left; font-weight: 600; padding: 4px 0; }
+table.grid th, table.grid td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--ps-border); }
+table.grid th { color: var(--ps-muted); font-weight: 600; }
+table.grid tbody tr:hover { background: var(--ps-hover); }
+details summary { cursor: pointer; }
+details p { margin: 6px 0 6px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn, a.btn { display: inline-block; padding: 4px 14px; border: 1px solid var(--ps-border); border-radius: 2px; background: transparent; color: var(--ps-text); font: inherit; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--ps-hover); }
+.btn-primary, a.btn-primary { background: var(--ps-accent); border-color: var(--ps-accent); color: var(--ps-on-accent); }
+.btn-primary:hover { filter: brightness(1.1); background: var(--ps-accent); }
+a.link { color: var(--ps-accent); }
+
+.notice { border: 1px solid var(--ps-border); border-left-width: 4px; padding: 10px 14px; margin: 8px 0; }
+.notice p { margin: 4px 0 8px; }
+.notice-info { border-left-color: var(--ps-accent); }
+.notice-error { border-left-color: #d13438; }
+
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--ps-focus); outline-offset: 2px; }
+@media (forced-colors: active) { .badge { border-color: CanvasText; } }
