@@ -1,0 +1,23 @@
+@model PrScan.Pages.Setup.SettingsPageBase
+@if (Model.Errors.Count > 0)
+{
+  <div class="notice error" role="alert">
+    <ul>
+      @foreach (var e in Model.Errors) { <li>@e</li> }
+    </ul>
+  </div>
+}
+@if (Model.Restarting)
+{
+  <p class="notice" role="status">Saved. PrScan is restarting to apply this; the next page can take a few seconds to load.
+    @if (Model.NextPage is not null) { <a asp-page="@Model.NextPage">@Model.NextLabel</a> }
+  </p>
+}
+@if (Model.GeneratedHookPassword is not null)
+{
+  <section aria-labelledby="hookpw">
+    <h2 id="hookpw">Service hook password</h2>
+    <p class="notice" role="status">Copy it now into the Azure DevOps service hook (basic authentication password). It is shown only once and cannot be read back.</p>
+    <p><input type="text" readonly size="40" value="@Model.GeneratedHookPassword" aria-label="Generated hook password"></p>
+  </section>
+}

@@ -16,13 +16,19 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
         Need(Abs(o.PublicBaseUrl, out var pub) && pub.Scheme == Uri.UriSchemeHttps, "PrScan:PublicBaseUrl must be an absolute https URL");
         Need(!string.IsNullOrWhiteSpace(o.DataDirectory) && Path.IsPathRooted(o.DataDirectory), "PrScan:DataDirectory must be an absolute path");
 
+        // Azure DevOps and the AI providers are entered in the setup wizard after sign-in works, so an entirely empty section is
+        // valid (the scan worker stays idle until it is filled). Anything entered must still be right.
         var a = o.Ado;
-        Need(Abs(a.CollectionUrl, out var col) && col.Scheme == Uri.UriSchemeHttps && col.UserInfo.Length == 0,
-            "PrScan:Ado:CollectionUrl must be an absolute https URL without credentials");
-        Need(!string.IsNullOrWhiteSpace(a.Pat), "PrScan:Ado:Pat is required");
-        Need(!string.IsNullOrWhiteSpace(a.ApiVersion), "PrScan:Ado:ApiVersion is required");
-        Need(!string.IsNullOrWhiteSpace(a.HookUser), "PrScan:Ado:HookUser is required");
-        Need(a.HookPassword.Length >= 16, "PrScan:Ado:HookPassword must be at least 16 characters");
+        var adoEmpty = a.CollectionUrl.Length == 0 && a.Pat.Length == 0 && a.HookUser.Length == 0 && a.HookPassword.Length == 0;
+        if (!adoEmpty)
+        {
+            Need(Abs(a.CollectionUrl, out var col) && col.Scheme == Uri.UriSchemeHttps && col.UserInfo.Length == 0,
+                "PrScan:Ado:CollectionUrl must be an absolute https URL without credentials");
+            Need(!string.IsNullOrWhiteSpace(a.Pat), "PrScan:Ado:Pat is required");
+            Need(!string.IsNullOrWhiteSpace(a.ApiVersion), "PrScan:Ado:ApiVersion is required");
+            Need(!string.IsNullOrWhiteSpace(a.HookUser), "PrScan:Ado:HookUser is required");
+            Need(a.HookPassword.Length >= 16, "PrScan:Ado:HookPassword must be at least 16 characters");
+        }
         Need(a.PollSeconds >= 0, "PrScan:Ado:PollSeconds must be 0 or more");
 
         var s = o.Scan;
@@ -43,8 +49,9 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
 
         ValidateOsv(o.Osv, Need, (string? x, out Uri u) => Abs(x, out u));
 
-        Need(o.Providers.Count > 0, "PrScan:Providers needs at least one provider");
-        Need(o.Providers.ContainsKey(o.DefaultProvider ?? ""), "PrScan:DefaultProvider must name an entry of PrScan:Providers");
+        // No provider at all is allowed ("No AI": the built-in scanners still run); with providers a default must be named.
+        if (o.Providers.Count > 0 || !string.IsNullOrEmpty(o.DefaultProvider))
+            Need(o.Providers.ContainsKey(o.DefaultProvider ?? ""), "PrScan:DefaultProvider must name an entry of PrScan:Providers");
         foreach (var (pn, p) in o.Providers)
         {
             var k = $"PrScan:Providers:{pn}";

@@ -1,0 +1,65 @@
+@model PrScan.Pages.Setup.SettingsPageBase
+@{
+    var rows = Model.Ai.Providers.Append(new PrScan.Setup.ProviderForm()).ToList(); // the last row adds a provider
+}
+<form method="post" class="stack">
+  <label class="check"><input type="checkbox" name="Ai.NoAi" value="true" checked="@Model.Ai.NoAi"> No AI: use only the built-in scanners</label>
+  @for (var i = 0; i < rows.Count; i++)
+  {
+    var p = rows[i];
+    var isNew = i == Model.Ai.Providers.Count;
+    <fieldset>
+      <legend>@(isNew ? "Add a provider" : "Provider " + p.Name)</legend>
+      <label>Name
+        <input type="text" name="Ai.Providers[@i].Name" value="@p.Name" maxlength="40" readonly="@(!isNew)" placeholder="@(isNew ? "strata" : "")">
+      </label>
+      <label>Type
+        <select name="Ai.Providers[@i].Type">
+          <option value="OpenAI" selected="@(p.Type == "OpenAI")">OpenAI-compatible (for example Strata)</option>
+          <option value="Foundry" selected="@(p.Type == "Foundry")">Azure AI Foundry</option>
+        </select>
+      </label>
+      <label>Foundry: resource name
+        <input type="text" name="Ai.Providers[@i].Resource" value="@p.Resource" autocomplete="off">
+      </label>
+      <label>OpenAI-compatible: base URL (ends with /v1)
+        <input type="text" name="Ai.Providers[@i].BaseUrl" value="@p.BaseUrl" placeholder="https://llm.example.com/v1" autocomplete="off">
+      </label>
+      <label>API key @(p.HasKey ? "(stored; leave empty to keep it)" : "")
+        <input type="password" name="Ai.Providers[@i].ApiKey" value="" autocomplete="new-password">
+      </label>
+      <label>Foundry: model or deployment names, comma separated
+        <input type="text" name="Ai.Providers[@i].ModelNames" value="@p.ModelNames" autocomplete="off">
+      </label>
+      @if (Model.ProviderProbes.TryGetValue(i, out var probe) && probe.Ok && probe.Models.Count > 0)
+      {
+        <label>Model
+          <select name="Ai.Providers[@i].Model">
+            @foreach (var m in probe.Models)
+            {
+              <option value="@m" selected="@(m == p.Model)">@m</option>
+            }
+          </select>
+        </label>
+      }
+      else
+      {
+        <label>Model
+          <input type="text" name="Ai.Providers[@i].Model" value="@p.Model" autocomplete="off">
+        </label>
+      }
+      @if (!isNew)
+      {
+        <label class="check"><input type="radio" name="Ai.DefaultProvider" value="@p.Name" checked="@PrScan.Pages.Setup.SettingsPageBase.Selected(p.Name, Model.Ai.DefaultProvider)"> Default provider</label>
+        <label class="check"><input type="checkbox" name="Ai.Providers[@i].Remove" value="true"> Remove this provider</label>
+      }
+      <button type="submit" asp-page-handler="TestProvider" name="index" value="@i">Test connection</button>
+      @if (probe is not null)
+      {
+        <p class="notice @(probe.Ok ? "" : "error")" role="status">@probe.Message</p>
+        <p class="muted">Keys are never sent back to the browser: type the API key again before you save.</p>
+      }
+    </fieldset>
+  }
+  <button type="submit" asp-page-handler="Ai">Save AI settings</button>
+</form>

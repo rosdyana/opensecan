@@ -24,12 +24,12 @@ public sealed class PrPoller(RepoStore repos, IAdoClient ado, PrIntake intake, I
     }
 }
 
-public sealed class PollerService(PrPoller poller, WorkerLock workerLock, IOptions<PrScanOptions> options, TimeProvider time, ILogger<PollerService> log) : BackgroundService
+public sealed class PollerService(PrPoller poller, WorkerLock workerLock, IOptions<PrScanOptions> options, TimeProvider time, ILogger<PollerService> log, PrScan.Setup.SetupState? setup = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var secs = options.Value.Ado.PollSeconds;
-        if (secs <= 0) return;
+        if (secs <= 0 || setup?.Idle == true) return;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(secs), time);
         try
         {

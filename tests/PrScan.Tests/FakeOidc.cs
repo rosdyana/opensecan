@@ -30,6 +30,7 @@ public sealed class FakeOidc : LoopbackServer
     public bool SignWithOtherKey { get; set; }
     public string? NonceOverride { get; set; }
     public bool OmitNonce { get; set; }
+    public string Oid { get; set; } = "object-1";
     public string UserName { get; set; } = "alice@example.test";
 
     /// <summary>The nonce of the latest authorization request; the test copies it here from the redirect.</summary>
@@ -83,7 +84,7 @@ public sealed class FakeOidc : LoopbackServer
         var now = DateTime.UtcNow;
         Dictionary<string, object> claims = new()
         {
-            ["sub"] = "subject-1", ["oid"] = "object-1", ["tid"] = Tid, ["name"] = "Alice Example", ["preferred_username"] = UserName,
+            ["sub"] = "subject-1", ["oid"] = Oid, ["tid"] = Tid, ["name"] = "Alice Example", ["preferred_username"] = UserName,
             ["roles"] = AppRoles, ["ver"] = "2.0",
         };
         if (!OmitNonce) claims["nonce"] = NonceOverride ?? Nonce;

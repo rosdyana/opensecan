@@ -2,7 +2,7 @@
 
 > **Status: written but not tested.** The install script and these steps were written on a Mac. Nothing here has been
 > run on Windows, IIS, Entra ID or a real Azure DevOps Server. Run the script with `-WhatIf` first and expect to fix small
-> things. The web app itself (sign-in flow, roles, pages) is covered by automated tests against fake servers.
+> things. The web app itself (setup wizard, sign-in flow, roles, pages) is covered by automated tests against fake servers.
 
 ## 0. What you need
 
@@ -16,7 +16,7 @@
 - IIS **Application Initialization** (`Install-WindowsFeature Web-AppInit`): lets the scan worker start after a restart
   without waiting for a request.
 - A bot account in Azure DevOps with a token (step 4).
-- An Entra ID app registration (step 2).
+- An Entra ID app registration (step 2): only a redirect URI and a client secret.
 - Network: the server reaches Azure DevOps, the AI provider (Foundry or your internal endpoint) and
   `login.microsoftonline.com` over HTTPS. Azure DevOps must reach the web app (step 5), or polling is used instead.
 
@@ -46,10 +46,10 @@ What it does (every step prints `[ok]`, `[skip]`, `[do]` or `[warn]`, and can be
 | Application | `/prscan` under the site, **preload enabled**, `/healthz` as the warm-up page |
 | Backup | Stops the pool, copies `prscan.db`, `-wal` and `-shm` to `<DataDir>\backups\prscan-<time>` and checks the copy, and keeps the previous application files in `<DataDir>\backups\app-<time>`. Keeps the last 10 of each (`-KeepBackups`) |
 | Files | Mirrors the publish folder into `AppDir`. `appsettings.Production.json` is never overwritten or deleted |
-| Settings | Creates `appsettings.Production.json` from `appsettings.Production.example.json` only when missing. Secrets and the Entra ids are empty or `FILL-IN` in it, so the app refuses to start until you fill them in (the host names are placeholders too: replace them as well) |
+| Settings | Creates `appsettings.Production.json` from `appsettings.Production.example.json` only when missing. It holds only `PublicBaseUrl`, `DataDirectory`, `AllowedHosts` (and the optional `Osv` block); the host names are `FILL-IN` placeholders, replace them (the app refuses to start while one is left). An existing file keeps working with whatever it already holds (Entra, Azure DevOps and provider values there still apply, the browser settings win over them) |
 | Permissions | Data folder: Administrators, SYSTEM and the pool identity (modify), nobody else. App folder: pool identity read and run. Settings file: pool identity read only |
 | web.config | Stdout log in `<DataDir>\logs`, `ASPNETCORE_ENVIRONMENT=Production`, warm-up page |
-| Check | Calls `http://localhost/prscan/healthz` (override with `-SmokeUrl`) |
+| Check | Calls `http://localhost/prscan/healthz` (override with `-SmokeUrl`), then prints the `/setup` address and the path of `setup-code.txt` (the app writes that file when it starts for the first time, so it exists after the check) |
 
 Why AlwaysRunning, idle 0 and preload: the scan worker is a background service inside the web app. If IIS stops an idle
 pool, queued scans and polling stop with it.
@@ -69,39 +69,66 @@ It prunes only the backup folders it made itself (`prscan-<time>`, `app-<time>`)
 
 1. Entra admin center, App registrations, New registration. Name `PrScan`. **Supported account types: this organizational directory only.**
 2. Redirect URI, platform **Web**: `<PublicBaseUrl>/signin-oidc`, for example `https://host.example.test/prscan/signin-oidc`.
-   It must match `PrScan:PublicBaseUrl` plus `/signin-oidc` exactly. No other URI is needed (sign-out is local).
-3. **App roles**: create three, allowed member types *Users/Groups*, enabled. The **Value** must be exactly:
-   `Admin`, `Reviewer`, `Viewer` (case sensitive).
-4. Certificates and secrets: new client secret. Copy the value into `PrScan:Entra:ClientSecret` (it is shown once).
-   Note the expiry date: sign-in stops when the secret expires.
-5. Overview: copy **Directory (tenant) ID** and **Application (client) ID** into `PrScan:Entra:TenantId` and `ClientId`.
-6. Enterprise applications, PrScan, Properties: **Assignment required = Yes**. Users and groups: assign people to a role.
-   A user without an assigned role cannot sign in; if a role is removed the web app shows "No access".
+   It must match `PrScan:PublicBaseUrl` plus `/signin-oidc` exactly (the setup page shows it). No other URI is needed (sign-out is local).
+3. Certificates and secrets: new client secret. Keep the value for the setup page (it is shown once).
+   Note the expiry date: sign-in stops when the secret expires; enter the new one under Settings (below).
+4. Overview: note **Directory (tenant) ID** and **Application (client) ID** for the setup page.
+
+No app roles are needed and none are used: PrScan keeps its own roles (below). If the enterprise application has *Assignment required*
+switched on, only assigned people can reach PrScan at all, which is a good extra fence.
+
+### Roles in PrScan
+
+Everyone who signs in is a **Viewer**. An Admin changes roles and disables people under **Users** in the web app.
 
 | Role | Can do |
 |---|---|
 | Viewer | See scans and reports |
 | Reviewer | Everything a Viewer can, plus re-scan |
-| Admin | Everything, plus repository settings, health page and audit log |
+| Admin | Everything, plus repository settings, users, settings, health page and audit log |
 
-**Every user with the Viewer role can read the reports, including code lines, of ALL scanned repositories, whatever their Azure DevOps permissions are.** Only give the role to people who may see all of that code, and only enable repositories whose code they may see.
+The first person who signs in during setup becomes Admin; PrScan always keeps at least one enabled Admin. A role change applies on the
+person's next request, also to their personal access tokens; a disabled person is signed out and their tokens stop working.
 
-Role changes in Entra apply at the user's next sign-in. A session lasts at most 8 hours.
+**Every Viewer can read the reports, including code lines, of ALL scanned repositories, whatever their Azure DevOps permissions are.** Only let people in who may see all of that code, and only enable repositories whose code they may see.
 
-## 3. Settings
+## 3. Setup in the browser
 
-Edit `<AppDir>\appsettings.Production.json` (the script created it from the example). Keys:
+After the install script, open `<PublicBaseUrl>/setup`. Until sign-in is configured, PrScan answers only `/setup`, `/healthz` and static files
+(everything else redirects to `/setup`; the hook and `/mcp` answer 503), and the scan worker stays idle.
+
+1. **Setup code.** On first start the app writes a one-time code to `<DataDir>\setup-code.txt` (the data folder is only readable by
+   Administrators, SYSTEM and the pool identity). Enter it on `/setup`. Wrong attempts are rate limited (10 per 10 minutes per address) and logged.
+   It proves you can read the server's disk, so nobody who merely reaches the page can plant their own tenant.
+2. **Microsoft Entra.** Tenant ID, Client ID and Client secret (from step 2). The page shows the redirect URI to register.
+   Saving restarts PrScan; then **sign in**. The first person who signs in with the code entered in the same browser becomes the Admin, and the
+   setup code file is deleted.
+3. **AI provider** (Admin): Azure Foundry (resource name, API key, model or deployment names) or an OpenAI-compatible endpoint such as Strata
+   (base URL ending in `/v1`, API key). Add several and pick a default, or choose **No AI** (the built-in scanners still run). *Test connection* lists models.
+4. **Azure DevOps** (Admin): collection URL, the bot's token (step 4), the hook user and password. An empty hook password is generated and shown once:
+   copy it into the service hook (step 5). *Test connection* reads the bot's identity and lists repositories.
+5. **Done**: links to Repositories, Health and the developer guide.
+
+Every save is audited (key names only, never values) and restarts PrScan for a moment (IIS starts it again on the next request).
+Secrets are stored encrypted in `<DataDir>\settings.protected` with the same Data Protection key ring as the sign-in cookies
+(DPAPI, machine scope) and are never shown again: leave a secret field empty to keep it.
+**Admin, Settings** shows the same forms later (rotate the client secret, change the provider, and so on).
+
+Values from the browser win over `appsettings.Production.json` and the environment. A provider that an older settings file still defines
+cannot be removed in the browser; delete it from that file. If `settings.protected` cannot be decrypted (keys restored from another machine,
+folder damaged) the app refuses to start instead of falling back to setup; restore `<DataDir>\keys` or delete the file and run setup again.
+
+### `appsettings.Production.json`
+
+Only what the app needs to start:
 
 - `PublicBaseUrl`: the address people open, including the application path, `https` only.
 - `AllowedHosts` (top level, outside `PrScan`): the host name from `PublicBaseUrl` (no scheme or path) plus `localhost`, separated by `;`. `localhost` is needed by the IIS warm-up and the install script's final check. Requests with another `Host` header are refused; the app does not start while a `FILL-IN` placeholder is left.
-- `PrScan:Ado:HookRequestsPerMinute` (default 60): the hook is rate limited per remote address, and Azure DevOps Server posts every project's hooks from one address. Raise it if many PRs are pushed at once; a refused hint is not lost, because polling picks the PR up.
 - `DataDirectory`: the same folder as `-DataDir`.
-- `Ado`: collection URL, the bot's token (`Pat`), and the user name and password for the service hook.
-- `DefaultProvider` and `Providers`: Foundry or an OpenAI-compatible endpoint such as the internal Strata server.
-- `Entra`: tenant id, client id and secret from step 2. No default values exist; missing or malformed values stop startup
-  with a message that names the setting (never its value).
+- Optional: `PrScan:Ado:HookRequestsPerMinute` (default 60): the hook is rate limited per remote address, and Azure DevOps Server posts every project's hooks from one address. Raise it if many PRs are pushed at once; a refused hint is not lost, because polling picks the PR up.
+- Optional: the `Osv` block (next section).
 
-Then recycle the pool: `Restart-WebAppPool PrScan`. Do not commit this file; keep it out of backups that other people can read.
+Older installs that still have `Entra`, `Ado` and `Providers` here keep working. Do not commit this file.
 
 ## 3b. Vulnerability database (dependency scanner)
 The dependency scanner checks libraries against a local copy of the OSV database. Without it, dependencies are **not checked**:
@@ -122,7 +149,7 @@ the summary comment and the report say so, and the scan does not fail.
 
 Create a service account that can read the repositories you scan. Create a personal access token for it with
 (names may differ slightly by version, verify on your server): Code (read), Code (status), and Pull Request Threads (read and write).
-Put it in `Ado:Pat`. It is only sent to the Azure DevOps host and never to an AI provider.
+Enter it in the setup wizard (Azure DevOps step) or under Admin, Settings. It is only sent to the Azure DevOps host and never to an AI provider.
 
 ## 5. Service hook
 
@@ -130,15 +157,15 @@ In each project: Project settings, Service hooks, Create subscription, **Web Hoo
 Create two subscriptions, trigger **Pull request created** and **Pull request updated** (all branches you want scanned).
 
 - URL: `<PublicBaseUrl>/hooks/azure-devops`
-- Basic authentication user name and password: `Ado:HookUser` and `Ado:HookPassword`
+- Basic authentication user name and password: the hook user and the hook password from the Azure DevOps step (the password is shown once when it is generated)
 - Resource details to send: All. Only the repository id and PR id are used; everything else is re-read from Azure DevOps.
 
 Test it from the subscription page. If Azure DevOps refuses to call an internal address, leave the hook out: with
-`Ado:PollSeconds` above 0 the app polls every enabled repository instead.
+`PrScan:Ado:PollSeconds` above 0 the app polls every enabled repository instead.
 
 ## 6. First sign-in and first repository
 
-1. Open `<PublicBaseUrl>/`, sign in with an account that has the **Admin** role.
+1. Finish the setup in the browser (step 3). Open `<PublicBaseUrl>/`, signed in as the Admin who did the setup.
 2. Repositories, **Refresh list from Azure DevOps**, open a repository, tick enable, choose the provider and gate level, save.
 3. Open a PR in that repository. A scan should appear on the start page within a minute.
 4. When results look good, make the status required (below).
@@ -179,9 +206,12 @@ Logs never contain tokens or passwords. They can contain repository and file nam
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | 500.19 / 0x8007000d | ASP.NET Core Module missing | Install the Hosting Bundle, `iisreset` |
-| 500.30 at startup, log names a `PrScan:...` setting | A required setting is missing or still `FILL-IN` | Fix `appsettings.Production.json`, recycle the pool |
+| 500.30 at startup, log names a `PrScan:...` setting | A setting is mistyped or still `FILL-IN` | Fix `appsettings.Production.json` (or the value under Settings if the app still starts), recycle the pool |
 | Sign-in loops back to the error page | Redirect URI does not match, wrong secret, wrong tenant | Compare `<PublicBaseUrl>/signin-oidc` with the registration; check the audit log for `signin-failed` |
-| "No access" after sign-in | No app role assigned, or the role value is misspelled | Assign a role in the enterprise application; values are `Admin`, `Reviewer`, `Viewer`; sign in again |
+| Everything redirects to `/setup` | Sign-in is not configured yet (setup mode) | Open `/setup`, enter the code from `<DataDir>\setup-code.txt` |
+| "No access" after sign-in | The person's account has no PrScan role (only possible for a manually edited user) | An Admin sets a role under Users |
+| Nobody can finish setup: no setup code file | The file is written at first start and deleted after the first Admin; an install that already has Entra values but no Admin writes it again at the next start | Restart the pool, read the file, open `/setup` |
+| App stops at start naming `settings.protected` | The Data Protection keys do not match that file | Restore `<DataDir>\keys` or delete `settings.protected` and run setup again |
 | Scans stay queued | Worker not running (pool idle or stopped), or another process holds the worker lock | Pool start mode AlwaysRunning, Health page, restart the pool |
 | Health says Azure DevOps or a provider fails | Certificate not trusted, firewall, wrong token | Step 7, check the token expiry |
 | Cookies lost after every restart | Data protection keys not persisted | The data folder must be writable by the pool identity |

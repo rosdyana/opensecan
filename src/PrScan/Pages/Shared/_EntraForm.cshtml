@@ -1,0 +1,13 @@
+@model PrScan.Pages.Setup.SettingsPageBase
+<form method="post" asp-page-handler="Entra" class="stack">
+  <label>Tenant ID (directory id, a GUID)
+    <input type="text" name="Entra.TenantId" value="@Model.Entra.TenantId" autocomplete="off" required>
+  </label>
+  <label>Client ID (application id, a GUID)
+    <input type="text" name="Entra.ClientId" value="@Model.Entra.ClientId" autocomplete="off" required>
+  </label>
+  <label>Client secret @(Model.HasEntraSecret ? "(stored; leave empty to keep it)" : "")
+    <input type="password" name="Entra.ClientSecret" value="" autocomplete="new-password">
+  </label>
+  <button type="submit">Save sign-in settings</button>
+</form>

@@ -13,7 +13,7 @@ public sealed class WorkerStatus(TimeProvider time)
 }
 
 public sealed class ScanWorker(WorkerLock workerLock, ScanStore scans, ScanQueue queue, ScanProcessor processor, WorkerStatus status,
-    IOptions<PrScanOptions> options, ILogger<ScanWorker> log) : BackgroundService
+    IOptions<PrScanOptions> options, ILogger<ScanWorker> log, PrScan.Setup.SetupState? setup = null) : BackgroundService
 {
     public TimeSpan LockRetry { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan IdleWait { get; init; } = TimeSpan.FromSeconds(1);
@@ -22,6 +22,7 @@ public sealed class ScanWorker(WorkerLock workerLock, ScanStore scans, ScanQueue
     // Only cancellation ends the worker: a busy database or a failed recovery must not stop scanning for good.
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (setup?.Idle == true) return; // setup mode or Azure DevOps not entered yet: nothing to scan
         List<Task> running = [];
         try
         {

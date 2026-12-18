@@ -35,10 +35,11 @@ public sealed class RetentionCleanup(ScanStore scans, RepoStore repos, GitServic
     }
 }
 
-public sealed class RetentionService(RetentionCleanup cleanup, WorkerLock workerLock, TimeProvider time, ILogger<RetentionService> log) : BackgroundService
+public sealed class RetentionService(RetentionCleanup cleanup, WorkerLock workerLock, TimeProvider time, ILogger<RetentionService> log, PrScan.Setup.SetupState? setup = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (setup?.Idle == true) return;
         using var timer = new PeriodicTimer(TimeSpan.FromHours(6), time);
         try
         {

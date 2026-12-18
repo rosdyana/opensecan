@@ -24,7 +24,7 @@ public sealed class StatusModel : PageModel
         switch (code)
         {
             case 403 when User.Identity?.IsAuthenticated == true && !User.CanView():
-                (Heading, Text) = ("No access", "You are signed in, but your account has no PrScan role. Ask an administrator to assign you the Viewer, Reviewer or Admin app role in Microsoft Entra, then sign in again.");
+                (Heading, Text) = ("No access", "You are signed in, but your account has no PrScan role. Ask an administrator to give you a role under Users.");
                 break;
             case 403:
                 (Heading, Text) = ("Not allowed", "Your role does not allow this.");

@@ -4,14 +4,14 @@ using PrScan.Options;
 namespace PrScan.Dependencies;
 
 /// <summary>Refreshes the OSV copy about once a day, with jitter. It never overlaps itself (the database serializes updates) and no error stops the service.</summary>
-public sealed class OsvUpdateService(OsvDatabase db, IOptions<PrScanOptions> options, TimeProvider time, ILogger<OsvUpdateService> log) : BackgroundService
+public sealed class OsvUpdateService(OsvDatabase db, IOptions<PrScanOptions> options, TimeProvider time, ILogger<OsvUpdateService> log, PrScan.Setup.SetupState? setup = null) : BackgroundService
 {
     private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var o = options.Value.Osv;
-        if (!o.Enabled) return;
+        if (!o.Enabled || setup?.SetupMode == true) return;
         try
         {
             await Task.Delay(Jitter(TimeSpan.FromMinutes(Math.Min(o.JitterMinutes, 5))), time, stoppingToken);

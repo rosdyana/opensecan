@@ -292,12 +292,12 @@ $settings = Join-Path $AppDir 'appsettings.Production.json'
 $example = Join-Path $PSScriptRoot 'appsettings.Production.example.json'
 if (Test-Path $settings) { Write-Skip 'appsettings.Production.json exists and is left alone' }
 elseif (Test-Path $example) {
-    Write-Change "create $settings from the example (fill in every FILL-IN value and every empty secret; the app will not start until the secrets and Entra ids are set)"
+    Write-Change "create $settings from the example (only PublicBaseUrl, DataDirectory and AllowedHosts: replace the FILL-IN host names; Entra, Azure DevOps and the AI provider are entered in the browser at /setup)"
     if ($PSCmdlet.ShouldProcess($settings, 'create from example')) {
         $text = (Get-Content $example -Raw).Replace('FILL-IN-DATA-DIRECTORY', $DataDir.Replace('\', '\\'))
         Set-Content -Path $settings -Value $text -Encoding UTF8
     }
-    Write-Warn "Edit $settings now (PublicBaseUrl, Azure DevOps, provider, Entra). Secrets live only in this file."
+    Write-Warn "Edit $settings now: replace FILL-IN in PublicBaseUrl and AllowedHosts. No secrets go in this file; the rest is set in the browser (/setup)."
 } else { Write-Warn "No example settings file next to the script; create $settings by hand (see DEPLOY-IIS.md)." }
 
 # ---------------------------------------------------------------- 6. web.config: log, preload, environment
@@ -381,7 +381,27 @@ if (-not $WhatIfPreference) {
         catch { Start-Sleep -Seconds 3 }
     }
     if ($ok) { Write-Ok "$SmokeUrl answers ok" }
-    else { Write-Warn "No answer from $SmokeUrl. If the secrets or Entra ids are still empty the app stops at startup on purpose. Read $DataDir\logs\stdout_*.log and the Windows Application event log." }
+    else { Write-Warn "No answer from $SmokeUrl. If PublicBaseUrl or AllowedHosts still hold FILL-IN the app stops at startup on purpose. Read $DataDir\logs\stdout_*.log and the Windows Application event log." }
+
+    # The first start writes the one-time setup code; the health check above started the app, so the file should be there now.
+    $publicUrl = $null
+    if (Test-Path $settings) {
+        try { $publicUrl = (Get-Content $settings -Raw | ConvertFrom-Json).PrScan.PublicBaseUrl } catch { $publicUrl = $null }
+    }
+    if ([string]::IsNullOrWhiteSpace($publicUrl)) { $publicUrl = '<PublicBaseUrl>' }
+    $codeFile = Join-Path $DataDir 'setup-code.txt'
+    Write-Step 'Next: set PrScan up in the browser'
+    Write-Host "  1. Open  $($publicUrl.TrimEnd('/'))/setup" -ForegroundColor White
+    Write-Host "  2. Enter the setup code from  $codeFile" -ForegroundColor White
+    if (-not (Test-Path $codeFile)) {
+        Write-Host '     (The file is written when the app starts for the first time. If it is not there yet, open the address above once, or check the log.' -ForegroundColor DarkGray
+        Write-Host '      It is only created while sign-in is not configured, and it is deleted when the first Admin has signed in.)' -ForegroundColor DarkGray
+    }
+    Write-Host '  3. Enter the Entra tenant, client and secret, then sign in: the first person to sign in becomes the Admin.' -ForegroundColor White
+    Write-Host '  4. Follow the wizard: AI provider, Azure DevOps.' -ForegroundColor White
+} else {
+    Write-Host ''
+    Write-Host "After the real run: open <PublicBaseUrl>/setup and enter the code from $(Join-Path $DataDir 'setup-code.txt')." -ForegroundColor DarkGray
 }
 
 } catch {
@@ -398,11 +418,10 @@ if (-not $WhatIfPreference) {
     exit 1
 }
 
-Write-Step 'Next steps'
-Write-Host " 1. Edit $settings and fill in every FILL-IN value and every empty secret, then recycle the pool (Restart-WebAppPool $AppPoolName)."
-Write-Host ' 2. Register the redirect URI <PublicBaseUrl>/signin-oidc in the Entra app registration (see DEPLOY-IIS.md).'
-Write-Host ' 3. Create the service hook and the bot account token (see DEPLOY-IIS.md).'
-Write-Host " 4. Logs: $DataDir\logs. Backups: $DataDir\backups."
+Write-Step 'Also'
+Write-Host " - Check $settings: PublicBaseUrl and AllowedHosts must not hold FILL-IN (then recycle the pool: Restart-WebAppPool $AppPoolName). Nothing secret is kept there any more."
+Write-Host ' - Entra, Azure DevOps and the AI provider are entered in the browser at /setup (see DEPLOY-IIS.md); the Entra redirect URI is shown there.'
+Write-Host " - Logs: $DataDir\logs. Backups: $DataDir\backups."
 if ($script:warnings.Count -gt 0) {
     Write-Host ''
     Write-Host 'Warnings:' -ForegroundColor Yellow

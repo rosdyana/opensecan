@@ -1,5 +1,6 @@
 using PrScan;
 using PrScan.Auth;
+using PrScan.Setup;
 
 System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
@@ -12,6 +13,10 @@ builder.Services.AddPrScan(builder.Configuration);
 builder.Services.AddPrScanWeb(builder.Environment);
 
 var app = builder.Build();
+// Values entered in the setup wizard are the LAST configuration source: they win over appsettings and the environment.
+// Added after Build, not before, so that sources a test host adds late (and so the data directory) are already in place;
+// nothing has read the options yet at this point.
+((ConfigurationManager)app.Configuration).AddProtectedSettings(app.Configuration["PrScan:DataDirectory"] ?? "");
 app.UsePrScanWeb();
 app.MapPrScanWeb();
 app.Run();

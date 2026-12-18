@@ -1,0 +1,10 @@
+@page "/setup/ai"
+@model AiModel
+@{
+    ViewData["Title"] = "Setup: AI provider";
+}
+<h1>Setup: AI provider</h1>
+<p class="muted">Step 3 of 5. PrScan sends code to the provider you choose here and nowhere else. "No AI" is fine: the built-in scanners still run.</p>
+<partial name="_SettingsResult" model="Model" />
+<partial name="_AiForm" model="Model" />
+<p><a asp-page="/Setup/Ado">Skip to Azure DevOps</a></p>

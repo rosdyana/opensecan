@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using PrScan.Options;
 using PrScan.Scanning;
+using PrScan.Setup;
 
 namespace PrScan.Auth;
 
@@ -14,6 +15,23 @@ public static class WebPipeline
         app.UseStaticFiles(new StaticFileOptions
         {
             OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "public, max-age=3600",
+        });
+        // Setup mode: nothing but the setup pages, the liveness check and static files. Pages go to /setup, machines get 503.
+        app.Use(async (ctx, next) =>
+        {
+            var p = ctx.Request.Path;
+            if (!ctx.RequestServices.GetRequiredService<SetupState>().SetupMode || p.StartsWithSegments("/setup") || p.StartsWithSegments("/healthz")
+                || p.StartsWithSegments("/status") || p.StartsWithSegments("/error"))
+            {
+                await next();
+                return;
+            }
+            if (p.StartsWithSegments("/hooks") || p.StartsWithSegments("/mcp"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+            ctx.Response.Redirect(ctx.Request.PathBase + "/setup");
         });
         // Friendly pages for 403/404/400 on the web pages; the hook and the liveness check keep their bare responses.
         app.UseWhen(c => !c.Request.Path.StartsWithSegments(HookEndpoint.Path) && !c.Request.Path.StartsWithSegments("/healthz") && !c.Request.Path.StartsWithSegments("/mcp"),

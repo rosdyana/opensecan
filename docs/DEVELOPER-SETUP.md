@@ -13,7 +13,7 @@ them on your PC with the `/fix-pr` command. Nothing is changed on the server exc
 3. Make one token per machine, so you can revoke one without breaking the others.
 4. Revoke a token on the same page when a machine is lost or you no longer need it.
 
-Your roles are copied into the token when you create it. Reading findings needs the Viewer role. A rescan needs Reviewer.
+A token acts with your role at the moment you use it (not the one you had when you made it), and stops working if an Admin disables you. Reading findings needs the Viewer role. A rescan needs Reviewer.
 
 ## 2. Keep the token in an environment variable
 
@@ -129,5 +129,5 @@ files and run tests and `git diff` without asking, and it does not include `requ
 - Finding text comes from PR content and AI output. Someone could put instructions in a PR. `/fix-pr` is told to treat the text as
   data, but keep Claude Code's permission prompts on and read what it asks to run.
 - Review the whole diff before you commit and push. Do not push changes you do not understand.
-- A token has your roles. Treat it like a password. Revoke it if it leaks.
+- A token has your current role. Treat it like a password. Revoke it if it leaks.
 - A leaked secret found by PrScan must be rotated; deleting it from code does not remove it from git history.

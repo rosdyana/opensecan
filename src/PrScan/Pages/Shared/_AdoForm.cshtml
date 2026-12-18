@@ -1,0 +1,35 @@
+@model PrScan.Pages.Setup.SettingsPageBase
+@{
+    var a = Model.Ado;
+}
+<form method="post" class="stack">
+  <label>Collection URL (https)
+    <input type="url" name="Ado.CollectionUrl" value="@a.CollectionUrl" placeholder="https://devops.example.com/tfs/DefaultCollection" autocomplete="off">
+  </label>
+  <label>Bot personal access token @(a.HasPat ? "(stored; leave empty to keep it)" : "")
+    <input type="password" name="Ado.Pat" value="" autocomplete="new-password">
+  </label>
+  <label>Service hook user
+    <input type="text" name="Ado.HookUser" value="@a.HookUser" autocomplete="off">
+  </label>
+  <label>Service hook password @(a.HasHookPassword ? "(stored; leave empty to keep it)" : "(leave empty to generate one)")
+    <input type="password" name="Ado.HookPassword" value="" autocomplete="new-password">
+  </label>
+  @if (a.HasHookPassword)
+  {
+    <label class="check"><input type="checkbox" name="Ado.Regenerate" value="true"> Generate a new hook password</label>
+  }
+  <p>
+    <button type="submit" asp-page-handler="TestAdo">Test connection</button>
+    <button type="submit" asp-page-handler="Ado">Save Azure DevOps settings</button>
+  </p>
+  @if (Model.AdoProbe is { } t)
+  {
+    <p class="notice @(t.Ok ? "" : "error")" role="status">@t.Message</p>
+    <p class="muted">Keys and tokens are never sent back to the browser: type the token again before you save.</p>
+    @if (t.Models.Count > 0)
+    {
+      <p class="muted">Repositories found: @string.Join(", ", t.Models.Take(30))@(t.Models.Count > 30 ? ", ..." : "")</p>
+    }
+  }
+</form>

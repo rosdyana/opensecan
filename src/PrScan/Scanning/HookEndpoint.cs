@@ -85,6 +85,8 @@ public static class HookEndpoint
             catch (FormatException) { }
         }
         // Hash first so the comparison has a fixed length and takes constant time; & keeps both checks running.
+        // Not configured yet: empty equals empty must never let a request in.
+        if (o.HookUser.Length == 0 || o.HookPassword.Length == 0) return false;
         return Same(user, o.HookUser) & Same(pass, o.HookPassword);
     }
 
