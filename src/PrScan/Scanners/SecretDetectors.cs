@@ -41,6 +41,7 @@ public static class SecretDetectors
         D("npm-token", "an npm token", "high", @"\b(?<v>npm_[A-Za-z0-9]{36})\b", needles: ["npm_"]),
         D("nuget-key", "a NuGet API key", "high", @"\b(?<v>oy2[a-z0-9]{43})\b", needles: ["oy2"]),
         // The third part is optional: a search result cut at 300 characters can end inside a token.
+        D("prscan-token", "a PrScan access token", "high", @"\b(?<v>prscan_[A-Za-z0-9_-]{43})", needles: ["prscan_"]),
         D("jwt", "a JSON Web Token", "high", @"\b(?<v>eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{5,})?)", needles: ["eyJ"]),
         D("azure-devops-pat", "an Azure DevOps personal access token", "high",
             @"(?:pat|personal[_ -]?access[_ -]?token|azure[_ -]?devops|vsts|accesstoken)\w{0,20}[""']?\s*[:=]\s*[""']?(?<v>[a-z2-7]{52})\b", ignoreCase: true, needles: ["pat", "token", "devops", "vsts"]),

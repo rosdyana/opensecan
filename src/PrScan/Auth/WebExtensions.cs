@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
@@ -30,6 +31,7 @@ public static class WebExtensions
                 o.DefaultScheme = CookieScheme;
                 o.DefaultChallengeScheme = CookieScheme; // anonymous users go to /signin, the only place that starts the OIDC flow
             })
+            .AddScheme<AuthenticationSchemeOptions, PatHandler>(PatHandler.SchemeName, null)
             .AddCookie(CookieScheme, o =>
             {
                 o.Cookie.Name = "__Host-prscan";
@@ -157,6 +159,8 @@ public static class WebExtensions
         });
 
         s.AddRazorPages();
+        s.AddHttpContextAccessor();
+        s.AddMcpServer().WithHttpTransport(o => o.Stateless = true).WithTools<PrScan.Mcp.PrScanTools>();
         return s;
     }
 }

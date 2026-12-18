@@ -39,6 +39,8 @@ public static class Notices
         ["rescan-queued"] = "Re-scan queued.",
         ["rescan-refused"] = "Re-scan was not started: the repository is disabled or the PR is no longer active.",
         ["rescan-ado"] = "Re-scan was not started: Azure DevOps could not be reached.",
+        ["token-revoked"] = "Token revoked.",
+        ["token-missing"] = "No such token.",
         ["saved"] = "Settings saved.",
         ["nochange"] = "Nothing changed.",
         ["refreshed"] = "Repository list refreshed from Azure DevOps.",
