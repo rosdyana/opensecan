@@ -17,6 +17,7 @@ public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probe
     [BindProperty] public AiForm Ai { get; set; } = new();
     [BindProperty] public AdoForm Ado { get; set; } = new();
 
+    protected SettingsEditor Editor => editor;
     public List<string> Errors { get; } = [];
     public bool Restarting { get; private set; }
     public string? GeneratedHookPassword { get; private set; }

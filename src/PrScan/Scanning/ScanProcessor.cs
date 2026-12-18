@@ -12,7 +12,7 @@ namespace PrScan.Scanning;
 public sealed class ScanProcessor(
     ScanStore scans, RepoStore repos, FindingStore findings, IAdoClient ado, GitService git, IProviderRegistry providers,
     Reviewer reviewer, EarlierChecker checker, FindingVerifier verifier, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
-    TimeProvider time, ILogger<ScanProcessor> log)
+    TimeProvider time, ILogger<ScanProcessor> log, PrScan.Notifications.Notifier notifier)
 {
     /// <summary>How often a running scan checks whether a newer push superseded it.</summary>
     public TimeSpan WatchInterval { get; set; } = TimeSpan.FromSeconds(2);
@@ -269,6 +269,7 @@ public sealed class ScanProcessor(
             await scans.MarkPublishFailedAsync(scan.Id, "could not publish the results to Azure DevOps", CancellationToken.None);
             await TryPostErrorAsync(fresh2, "could not publish the results");
         }
+        notifier.ScanEnded(scan.Id);
     }
 
     /// <summary>
@@ -343,7 +344,7 @@ public sealed class ScanProcessor(
     private async Task FailAsync(ScanRow scan, string message)
     {
         var changed = await scans.FinishAsync(scan.Id, ScanStatus.Error, message);
-        if (changed) await TryPostErrorAsync(scan, message);
+        if (changed) { await TryPostErrorAsync(scan, message); notifier.ScanEnded(scan.Id); }
     }
 
     private async Task TryPostErrorAsync(ScanRow scan, string message)

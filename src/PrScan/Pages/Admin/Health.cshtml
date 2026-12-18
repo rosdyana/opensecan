@@ -21,6 +21,32 @@
   </tbody>
 </table>
 </div>
+<h2>Notifications</h2>
+@if (Model.Notifications.Count == 0)
+{
+  <p class="muted">No notification has been sent yet.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">Last notification per repository and channel</caption>
+    <thead><tr><th scope="col">Repository</th><th scope="col">Channel</th><th scope="col">Last attempt</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+      @foreach (var n in Model.Notifications)
+      {
+        <tr>
+          <td><a asp-page="/Admin/Repos/Edit" asp-route-id="@n.RepoId" asp-fragment="notify">@n.Project / @n.Name</a></td>
+          <td>@(n.Channel == "email" ? "Email" : "Teams")</td>
+          <td>@n.At.ToString("u")</td>
+          <td><span class="status @(n.Ok ? "s-succeeded" : "s-failed")">@(n.Ok ? "OK" : "Problem")</span></td>
+          <td class="wrap">@n.Message</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}
 <form method="post" asp-page-handler="Update">
   <button type="submit">Update vulnerability databases now</button>
 </form>

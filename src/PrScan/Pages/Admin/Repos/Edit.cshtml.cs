@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 using PrScan.Auth;
 using PrScan.Data;
+using PrScan.Notifications;
 using PrScan.Options;
 using PrScan.Scanners;
 using PrScan.Scanning;
@@ -74,7 +75,7 @@ public sealed class RepoSettings
 }
 
 [Authorize(Policy = Roles.AdminPolicy)]
-public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScanOptions> options, IEnumerable<IScanner> scanners) : PageModel
+public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScanOptions> options, IEnumerable<IScanner> scanners, NotifyStore notifyStore, NotificationSender notifySender) : PageModel
 {
     public RepoRow Repo { get; private set; } = null!;
     public List<string> ProviderNames { get; private set; } = [];
@@ -83,11 +84,17 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
     public List<(string Id, string Label)> ScannerChoices { get; private set; } = [];
 
     [BindProperty] public RepoSettings Settings { get; set; } = new();
+    [BindProperty] public NotifyForm Notify { get; set; } = new();
+    public RepoNotify NotifyCurrent { get; private set; } = null!;
+    public List<string> NotifyErrors { get; private set; } = [];
+    public List<(string Channel, bool Ok, string Message)> NotifyTest { get; private set; } = [];
+    public bool NotifySaved => Request.Query["notify"] == "saved";
 
     public async Task<IActionResult> OnGetAsync(string id, CancellationToken ct)
     {
         if (!await LoadAsync(id, ct)) return NotFound();
         Settings = RepoSettings.From(Repo, ScannerChoices.Select(x => x.Id));
+        Notify = NotifyForm.From(NotifyCurrent);
         return Page();
     }
 
@@ -104,7 +111,7 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
             Errors.Add("Trial mode must be on or off.");
             ModelState.Remove("Settings.Trial"); // the checkbox cannot be drawn from a value that is not a switch
         }
-        if (Errors.Count > 0) { Response.StatusCode = StatusCodes.Status400BadRequest; return Page(); }
+        if (Errors.Count > 0) { Response.StatusCode = StatusCodes.Status400BadRequest; Notify = NotifyForm.From(NotifyCurrent); return Page(); }
 
         var old = RepoSettings.From(Repo, ids);
         Settings = Settings.MergedOver(old);
@@ -128,13 +135,78 @@ public sealed class EditModel(RepoStore repos, AuditStore audit, IOptions<PrScan
         return RedirectToPage("/Admin/Repos/Edit", new { id, msg = "saved" });
     }
 
+    public async Task<IActionResult> OnPostNotifyAsync(string id, CancellationToken ct)
+    {
+        if (!await LoadAsync(id, ct)) return NotFound();
+        Settings = RepoSettings.From(Repo, ScannerChoices.Select(x => x.Id));
+        var (emails, errors) = Addresses.Parse(Notify.Emails);
+        var change = NotifyStore.TeamsChange.Keep;
+        var url = Notify.TeamsUrl.Trim();
+        if (Notify.ClearTeams && url.Length > 0) errors.Add("Either type a new Teams webhook URL or tick remove, not both.");
+        else if (Notify.ClearTeams) change = NotifyStore.TeamsChange.Clear;
+        else if (url.Length > 0)
+        {
+            if (Addresses.IsValidWebhook(url, options.Value.Notify)) change = NotifyStore.TeamsChange.Replace;
+            else errors.Add("The Teams webhook URL must be an https URL.");
+        }
+        if (errors.Count > 0)
+        {
+            NotifyErrors = errors;
+            Notify.TeamsUrl = "";
+            Response.StatusCode = StatusCodes.Status400BadRequest;
+            return Page();
+        }
+        var old = NotifyCurrent;
+        await notifyStore.SaveAsync(id, emails, Notify.OnGateFailed, Notify.OnScanError, Notify.OnPassedAfterFailing, change, url, ct);
+        // The audit line never holds the webhook URL: only that it was set, replaced or cleared.
+        var detail = JsonSerializer.Serialize(new
+        {
+            repo = Repo.Project + "/" + Repo.Name,
+            id,
+            emails = $"{old.EmailList.Count} -> {emails.Count}",
+            onGateFailed = $"{old.OnGateFailed} -> {Notify.OnGateFailed}",
+            onScanError = $"{old.OnScanError} -> {Notify.OnScanError}",
+            onPassedAfterFailing = $"{old.OnPassedAfterFailing} -> {Notify.OnPassedAfterFailing}",
+            teams = change switch { NotifyStore.TeamsChange.Replace => old.HasTeams ? "replaced" : "set", NotifyStore.TeamsChange.Clear => "cleared", _ => old.HasTeams ? "unchanged (set)" : "unchanged (not set)" },
+        });
+        await audit.AddAsync(User.AuditActor(), "repo-notify", detail, ct);
+        return RedirectToPage("/Admin/Repos/Edit", new { id, notify = "saved" });
+    }
+
+    public async Task<IActionResult> OnPostTestNotifyAsync(string id, CancellationToken ct)
+    {
+        if (!await LoadAsync(id, ct)) return NotFound();
+        Settings = RepoSettings.From(Repo, ScannerChoices.Select(x => x.Id));
+        Notify = NotifyForm.From(NotifyCurrent); // the test uses what is saved, never what is typed
+        NotifyTest = await notifySender.SendTestAsync(Repo, ct);
+        if (NotifyTest.Count == 0) NotifyErrors = ["Nothing to test: save an email address or a Teams webhook URL first."];
+        await audit.AddAsync(User.AuditActor(), "repo-notify-test", JsonSerializer.Serialize(new { repo = Repo.Project + "/" + Repo.Name, id, results = NotifyTest.Select(t => $"{t.Channel}: {(t.Ok ? "ok" : "failed")}") }), ct);
+        return Page();
+    }
+
     private async Task<bool> LoadAsync(string id, CancellationToken ct)
     {
         var r = await repos.GetAsync(id, ct);
         if (r is null) return false;
         Repo = r;
+        NotifyCurrent = await notifyStore.GetAsync(id, ct);
         ProviderNames = options.Value.Providers.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
         ScannerChoices = [.. scanners.Select(x => (x.Id, x.Label))];
         return true;
     }
+}
+
+public sealed class NotifyForm
+{
+    public string Emails { get; set => field = value ?? ""; } = "";
+    public string TeamsUrl { get; set => field = value ?? ""; } = "";
+    public bool ClearTeams { get; set; }
+    public bool OnGateFailed { get; set; } = true;
+    public bool OnScanError { get; set; } = true;
+    public bool OnPassedAfterFailing { get; set; }
+
+    public static NotifyForm From(RepoNotify n) => new()
+    {
+        Emails = string.Join('\n', n.EmailList), OnGateFailed = n.OnGateFailed, OnScanError = n.OnScanError, OnPassedAfterFailing = n.OnPassedAfterFailing,
+    };
 }

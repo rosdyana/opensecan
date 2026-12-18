@@ -1,0 +1,46 @@
+@model PrScan.Pages.Admin.SettingsModel
+@{
+    var m = Model.SmtpShown;
+}
+<form method="post" class="stack">
+  <p class="muted">Used for notification emails. Leave the host and the from address empty to switch email off. The server certificate must be trusted by this machine.</p>
+  <label>SMTP host
+    <input type="text" name="Smtp.Host" value="@m.Host" placeholder="smtp.example.com" autocomplete="off">
+  </label>
+  <label>Port
+    <input type="text" inputmode="numeric" name="Smtp.Port" value="@m.Port" autocomplete="off">
+  </label>
+  <label>Security
+    <select name="Smtp.Security">
+      @foreach (var sec in PrScan.Options.SmtpOptions.Securities)
+      {
+        <option value="@sec" selected="@PrScan.Pages.Setup.SettingsPageBase.Selected(sec, m.Security)">@(sec switch { "StartTls" => "StartTls (port 587)", "SslOnConnect" => "SslOnConnect (port 465)", _ => "None (clear text)" })</option>
+      }
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="Smtp.AllowInsecureNone" value="true" checked="@m.AllowInsecureNone"> Allow security None for a server that is not on this machine (mail and password travel in clear text)</label>
+  <label>User (optional)
+    <input type="text" name="Smtp.User" value="@m.User" autocomplete="off">
+  </label>
+  <label>Password @(m.HasPassword ? "(stored; leave empty to keep it)" : "")
+    <input type="password" name="Smtp.Password" value="" autocomplete="new-password">
+  </label>
+  <label>From address
+    <input type="email" name="Smtp.From" value="@m.From" placeholder="prscan@example.com" autocomplete="off">
+  </label>
+  <label>Send the test email to
+    <input type="email" name="Smtp.TestTo" value="@m.TestTo" autocomplete="off">
+  </label>
+  <p>
+    <button type="submit" asp-page-handler="TestSmtp">Send test email</button>
+    <button type="submit" asp-page-handler="Smtp">Save email settings</button>
+  </p>
+  @if (Model.SmtpTestMessage is { } t)
+  {
+    <p class="notice @(Model.SmtpTestOk ? "" : "error")" role="status">@t</p>
+  }
+  @if (Model.SmtpSaved)
+  {
+    <p class="notice" role="status">Saved. PrScan is restarting to apply this; the next page can take a few seconds to load.</p>
+  }
+</form>

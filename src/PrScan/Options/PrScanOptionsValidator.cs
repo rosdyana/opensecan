@@ -54,6 +54,18 @@ public sealed class PrScanOptionsValidator : IValidateOptions<PrScanOptions>
             Need(ok, "PrScan:Extension:AllowedOrigins entries must be an https origin such as https://tfs.example.com (no path, no trailing slash; http only for localhost)");
         }
 
+        var sm = o.Smtp;
+        if (sm.Host.Length > 0 || sm.From.Length > 0)
+        {
+            Need(sm.Host.Length > 0 && Uri.CheckHostName(sm.Host) != UriHostNameType.Unknown, "PrScan:Smtp:Host must be a host name or address");
+            Need(sm.Port is >= 1 and <= 65535, "PrScan:Smtp:Port must be 1..65535");
+            Need(SmtpOptions.Securities.Contains(sm.Security), "PrScan:Smtp:Security must be StartTls, SslOnConnect or None");
+            Need(PrScan.Notifications.Addresses.IsValid(sm.From), "PrScan:Smtp:From must be an email address");
+            Need(sm.Security != "None" || sm.AllowInsecureNone || PrScan.Notifications.Addresses.IsLoopbackHost(sm.Host),
+                "PrScan:Smtp:Security None sends mail and the password in clear text; it is only allowed for localhost unless PrScan:Smtp:AllowInsecureNone is true");
+            Need(sm.User.Length == 0 || sm.Password.Length > 0, "PrScan:Smtp:Password is required when PrScan:Smtp:User is set");
+        }
+
         ValidateOsv(o.Osv, Need, (string? x, out Uri u) => Abs(x, out u));
 
         // No provider at all is allowed ("No AI": the built-in scanners still run); with providers a default must be named.

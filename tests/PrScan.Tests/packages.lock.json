@@ -483,6 +483,11 @@
         "resolved": "5.0.0",
         "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
       },
+      "MimeKit.Core": {
+        "type": "Transitive",
+        "resolved": "5.1.1",
+        "contentHash": "qxMi1kECCCG07Z/Yogvc1TXRNTJvpDhV2j4blHmpm4Ddjsacj6iKqb6WopMBf14zOCpCjPWDi0GciAp8MCj9tw=="
+      },
       "ModelContextProtocol": {
         "type": "Transitive",
         "resolved": "2.4.1",
@@ -639,6 +644,7 @@
         "type": "Project",
         "dependencies": {
           "Anthropic.Foundry": "[1.0.2, )",
+          "MailKit": "[5.1.1, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.16, )",
           "Microsoft.CodeAnalysis.CSharp": "[5.13.0, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
@@ -653,6 +659,15 @@
         "dependencies": {
           "Anthropic": "13.20.0",
           "Azure.Identity": "1.17.0"
+        }
+      },
+      "MailKit": {
+        "type": "CentralTransitive",
+        "requested": "[5.1.1, )",
+        "resolved": "5.1.1",
+        "contentHash": "vcOmgTo5AFVOWpUt356YU+eUcg7s+3xecSgMDegLJaXeQ8L68QWxQFAS+kPNvDZddMjoGhWuWSPxlGDCDLsNrg==",
+        "dependencies": {
+          "MimeKit.Core": "5.1.1"
         }
       },
       "Microsoft.AspNetCore.Authentication.OpenIdConnect": {

@@ -51,6 +51,19 @@ public sealed class AdoForm
 }
 
 /// <summary>Turns wizard forms into the full settings dictionary. Secrets are write-only: blank keeps the stored value.</summary>
+public sealed class SmtpForm
+{
+    public string Host { get; set => field = value ?? ""; } = "";
+    public string Port { get; set => field = value ?? ""; } = "587";
+    public string Security { get; set => field = value ?? ""; } = "StartTls";
+    public bool AllowInsecureNone { get; set; }
+    public string User { get; set => field = value ?? ""; } = "";
+    public string Password { get; set => field = value ?? ""; } = "";
+    public string From { get; set => field = value ?? ""; } = "";
+    public string TestTo { get; set => field = value ?? ""; } = "";
+    public bool HasPassword { get; set; }
+}
+
 public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanOptions> options)
 {
     [GeneratedRegex("^[A-Za-z0-9_-]{1,40}$")] private static partial Regex NameRx();
@@ -272,5 +285,65 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
             d["PrScan:Ado:HookPassword"] = generated = NewHookPassword();
         var r = await store.SaveAsync(d, actor, ct);
         return (r, r.Saved ? generated : null);
+    }
+
+    public SmtpForm SmtpFromOptions()
+    {
+        var m = options.Value.Smtp;
+        return new SmtpForm { Host = m.Host, Port = m.Port.ToString(), Security = m.Security, AllowInsecureNone = m.AllowInsecureNone, User = m.User, From = m.From, HasPassword = m.Password.Length > 0 };
+    }
+
+    private (string Host, string User, string Password) EffectiveSmtp(Dictionary<string, string> stored) =>
+    (
+        stored.GetValueOrDefault("PrScan:Smtp:Host", options.Value.Smtp.Host),
+        stored.GetValueOrDefault("PrScan:Smtp:User", options.Value.Smtp.User),
+        stored.GetValueOrDefault("PrScan:Smtp:Password", options.Value.Smtp.Password)
+    );
+
+    /// <summary>The typed password, else the stored one, but only for the host and user it was entered for (it must not travel to another server).</summary>
+    public string SmtpPasswordForProbe(SmtpForm f)
+    {
+        if (f.Password.Length > 0) return f.Password;
+        var e = EffectiveSmtp(store.Read());
+        return e.Password.Length > 0 && SameId(e.Host, f.Host) && SameId(e.User, f.User) ? e.Password : "";
+    }
+
+    /// <summary>The options the form describes, for the test mail. Null with an error message when the form is not usable.</summary>
+    public (SmtpOptions? Options, string? Error) SmtpForTest(SmtpForm f)
+    {
+        if (!int.TryParse(f.Port.Trim(), out var port)) return (null, "The port must be a number.");
+        var o = new SmtpOptions { Host = f.Host.Trim(), Port = port, Security = f.Security, AllowInsecureNone = f.AllowInsecureNone, User = f.User.Trim(), Password = SmtpPasswordForProbe(f), From = f.From.Trim() };
+        if (o.User.Length > 0 && o.Password.Length == 0) return (null, "Type the password again: the stored one is only used with the host and user it was entered for.");
+        var errors = store.Validate(new Dictionary<string, string>(store.Read(), StringComparer.OrdinalIgnoreCase)
+        {
+            ["PrScan:Smtp:Host"] = o.Host, ["PrScan:Smtp:Port"] = port.ToString(), ["PrScan:Smtp:Security"] = o.Security,
+            ["PrScan:Smtp:AllowInsecureNone"] = o.AllowInsecureNone ? "true" : "false", ["PrScan:Smtp:User"] = o.User, ["PrScan:Smtp:Password"] = o.Password, ["PrScan:Smtp:From"] = o.From,
+        }).Where(x => x.Contains("Smtp", StringComparison.Ordinal)).ToList();
+        return errors.Count > 0 ? (null, string.Join(" ", errors)) : (o, null);
+    }
+
+    public Task<SaveResult> SaveSmtpAsync(SmtpForm f, string actor, CancellationToken ct)
+    {
+        var d = store.Read();
+        foreach (var k in d.Keys.Where(k => k.StartsWith("PrScan:Smtp:", StringComparison.OrdinalIgnoreCase)).ToList()) d.Remove(k);
+        var host = f.Host.Trim();
+        if (host.Length == 0 && f.From.Trim().Length == 0)
+            return store.SaveAsync(d, actor, ct); // email is switched off
+        if (!int.TryParse(f.Port.Trim(), out var port)) return Task.FromResult(new SaveResult(false, ["PrScan:Smtp:Port: the port must be a number."], []));
+        var eff = EffectiveSmtp(store.Read());
+        var password = f.Password;
+        if (password.Length == 0 && f.User.Trim().Length > 0)
+        {
+            if (eff.Password.Length > 0 && SameId(eff.Host, host) && SameId(eff.User, f.User)) password = eff.Password; // blank keeps the stored password
+            else return Task.FromResult(new SaveResult(false, ["PrScan:Smtp:Password: type the password again. The stored one is only used with the host and user it was entered for."], []));
+        }
+        d["PrScan:Smtp:Host"] = host;
+        d["PrScan:Smtp:Port"] = port.ToString();
+        d["PrScan:Smtp:Security"] = f.Security;
+        d["PrScan:Smtp:AllowInsecureNone"] = f.AllowInsecureNone ? "true" : "false";
+        d["PrScan:Smtp:User"] = f.User.Trim();
+        d["PrScan:Smtp:From"] = f.From.Trim();
+        if (f.User.Trim().Length > 0) d["PrScan:Smtp:Password"] = password;
+        return store.SaveAsync(d, actor, ct);
     }
 }

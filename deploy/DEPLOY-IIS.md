@@ -145,6 +145,24 @@ the summary comment and the report say so, and the scan does not fail.
 - **Check:** the Health page lists one item per ecosystem with its age and advisory count. Missing or older than `StaleAfterDays` is a
   problem. With `Enabled` false and no `LocalFolder` it says "switched off", and the update button does nothing.
 
+## 3c. Notifications (email and Teams)
+
+PrScan can tell people when a scan fails the gate, ends in an error, or passes after failing. Nothing is sent until you set it up.
+
+- **Email.** Admin, Settings, Email: the host of your SMTP relay, its port (587 with StartTls, or 465 with SslOnConnect), an optional
+  user and password (the password is stored encrypted and never shown again) and a from address that the relay accepts. The relay's
+  TLS certificate must be trusted by the Windows certificate store of the server: PrScan has no switch to skip the check. Security
+  `None` (clear text) is accepted only for a relay on this machine, or when you tick the explicit box. Use "Send test email" before saving.
+  If the relay allows mail from the server without a login, leave user and password empty. The same values can be set in
+  `appsettings.Production.json` under `PrScan:Smtp` (`Host`, `Port`, `Security`, `User`, `Password`, `From`).
+- **Teams.** In Teams open the Workflows app, make a workflow from "Post to a channel when a webhook request is received", pick the channel and
+  copy the web address it shows. It is an https address that contains a signature: treat it like a password. Paste it on the repository page
+  (Admin, Repositories, the repository, Notifications). It is stored encrypted, never shown again, and "Send test" posts a test card.
+  The server must reach that host over https (outbound firewall or proxy rules).
+- Pick the events and the addresses per repository there too. A message holds the repository, the pull request title and link, the result, the
+  number of open findings by severity and the report link; never finding text.
+- Failures are retried three times and then shown on Admin, Health (per repository and channel); they never stop or fail a scan.
+
 ## 4. Bot account (Azure DevOps)
 
 Create a service account that can read the repositories you scan. Create a personal access token for it with
