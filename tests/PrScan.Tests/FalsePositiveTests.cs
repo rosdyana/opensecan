@@ -219,4 +219,18 @@ public sealed class FalsePositiveTests : IAsyncLifetime
             new Dictionary<string, string> { [FalsePositiveKey.For(ai)] = "why" });
         Assert.Equal([true, false, false], kept.Select(k => k.Waived));
     }
+
+    [Fact]
+    public void A_secret_key_is_bound_to_the_secret_value_so_a_different_token_on_the_same_line_is_reported_again()
+    {
+        // Both lines are stored redacted and look the same; only the fingerprint (from an HMAC of the value) tells them apart.
+        var marked = PagesFixture.Finding("r", 1, "fp-value-a", "high", "security", "src/cfg.js", 3, "GitHub token", "b") with
+            { Source = "secrets", RuleId = "github-token", LineText = "const t = \"[REDACTED:github-token]\";" };
+        var rotated = marked with { Fingerprint = "fp-value-b", PrId = 2 };
+        Assert.Equal("s|fp-value-a", FalsePositiveKey.For(marked));
+        Assert.NotEqual(FalsePositiveKey.For(marked), FalsePositiveKey.For(rotated));
+        var after = FalsePositiveKey.Apply([rotated with { Id = 0 }, marked with { Id = 0, PrId = 3 }],
+            new Dictionary<string, string> { [FalsePositiveKey.For(marked)] = "test fixture" });
+        Assert.Equal([false, true], after.Select(k => k.Waived));
+    }
 }

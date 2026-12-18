@@ -10,6 +10,8 @@ public sealed record FalsePositiveRow(long Id, string RepoId, string MatchKey, s
 /// Built-in: "b|" + rule id + "|" + file + "|" + text. AI: "a|" + category + "|" + file + "|" + text.
 /// The text is <see cref="Anchoring.NormalizeLine"/> of the stored line text (secrets already replaced); a finding with no line text
 /// (not on a changed line, or a dependency finding) uses "title:" + the normalized title instead.
+/// Secrets: "s|" + the finding's fingerprint, which is bound to an HMAC of the secret value, so a different value in the same
+/// place is reported again.
 /// </summary>
 public static class FalsePositiveKey
 {
@@ -17,6 +19,9 @@ public static class FalsePositiveKey
 
     public static string For(FindingRow f)
     {
+        // A secret's stored line is redacted, so the line text would match any other secret of that rule on a same-shaped line
+        // (a rotated real token included). Its fingerprint carries an HMAC of the value itself, so only that exact value matches.
+        if (f.IsBuiltIn && f.Source == "secrets") return $"s|{f.Fingerprint}";
         var text = Anchoring.NormalizeLine(f.LineText);
         if (text.Length == 0) text = "title:" + Anchoring.NormalizeLine(f.Title);
         return f.IsBuiltIn ? $"b|{f.RuleId}|{f.File}|{text}" : $"a|{f.Category}|{f.File}|{text}";

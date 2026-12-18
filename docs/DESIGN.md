@@ -462,7 +462,9 @@ F42 `007_notifications.sql`. F38 needs no table.
   file + normalized line text. The finding is waived at once (waived_by "false positive: <who>") and its thread set to
   `byDesign` with a short bot comment; later scans of any PR in that repo waive a matching finding before commenting
   (no thread is opened). Critical secrets can be marked only by an Admin. Admin, False positives lists them and can
-  remove one (later scans then report it again). Audited.
+  remove one (later scans then report it again). Audited. Secrets-scanner findings use "s|" + their fingerprint as the key
+  (bound to an HMAC of the secret value), because their stored line is redacted: marking one never hides a different or
+  rotated secret on the same line (decided 2026-12-18 after the F39 review).
   *Built.* Table `false_positives` (`004_false_positives.sql`), unique per `(repo_id, match_key)`. Key: built-in
   `b|<rule id>|<file>|<text>`, AI `a|<category>|<file>|<text>`, where text is `Anchoring.NormalizeLine` of the stored (secret-redacted)
   line text, or `title:<normalized title>` when a finding has no line text; the line number is not part of the key, so a moved line
