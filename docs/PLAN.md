@@ -91,6 +91,9 @@ A feature is ticked only after its code is reviewed and its tests pass.
 **Roles**
 - [x] F51 Three roles, enforced on the server for every page and action
 - [x] F52 Roles are kept in PrScan (users table, managed under Admin, Users); a new person is a Viewer. Entra app roles are no longer used (see DESIGN.md, setup wizard)
+- [x] F83 Setup wizard after install: one-time setup code, Entra (tested against Microsoft before saving), AI providers
+  with Test connection and model list, Azure DevOps with Test connection; settings stored encrypted, editable later under
+  Admin, Settings. Checked in a browser locally; not yet run on IIS or against real Microsoft, Foundry, Strata or ADO
 - [x] F53 Audit log: sign-ins, re-scans, settings changes
 
 | Action | Viewer | Reviewer | Admin |

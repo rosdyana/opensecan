@@ -106,7 +106,7 @@ public sealed class EntraProbeTests
         var r = await new EntraProbe(url).TestAsync(Tenant, Client, Secret, default);
         Assert.False(r.Ok);
         Assert.True(r.Unreachable);
-        Assert.Contains("connection refused", r.Message);
+        // The exact cause depends on timing (refused, or reset when another test reuses the port), so only the advice is pinned.
         Assert.Contains("must be able to reach", r.Message);
         Clean(r);
     }
