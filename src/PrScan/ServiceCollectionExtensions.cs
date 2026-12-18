@@ -40,6 +40,7 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<FindingStore>();
         s.AddSingleton<TrendStore>();
         s.AddSingleton<AuditStore>();
+        s.AddSingleton<FalsePositiveStore>();
         s.AddSingleton<AccessTokenStore>();
 
         s.AddSingleton<IAdoClient>(sp =>

@@ -1,0 +1,62 @@
+@page "/admin/false-positives"
+@model PrScan.Pages.Admin.FalsePositivesModel
+@{
+    ViewData["Title"] = "False positives";
+}
+<h1>False positives</h1>
+<p>Findings that a Reviewer or Admin marked as false positives. A later scan of any pull request in the same repository waives a matching
+  finding and opens no thread for it. Removing an entry makes later scans report that finding again. @Model.Total entries.</p>
+<form method="get" class="filters" aria-label="Filter by repository">
+  <label>Repository
+    <select name="repo">
+      <option value="">All</option>
+      @foreach (var r in Model.Repos)
+      {
+        <option value="@r.Id" selected="@(r.Id == Model.RepoId)">@Fmt.RepoName(r, r.Id)</option>
+      }
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+</form>
+@if (Model.Rows.Count == 0)
+{
+  <p>None.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">False positives</caption>
+    <thead><tr><th scope="col">Repository</th><th scope="col">Check</th><th scope="col">File</th><th scope="col">Line</th><th scope="col">Reason</th><th scope="col">By</th><th scope="col">When (UTC)</th><th scope="col"></th></tr></thead>
+    <tbody>
+      @foreach (var r in Model.Rows)
+      {
+        <tr>
+          <td class="wrap">@Model.RepoName(r.RepoId)</td>
+          <td>@(r.RuleId.Length > 0 ? "built-in " + r.RuleId : "AI " + r.Category)</td>
+          <td class="wrap"><code>@r.File</code></td>
+          <td class="wrap"><code>@r.LineText</code></td>
+          <td class="wrap">@r.Reason</td>
+          <td class="wrap">@r.CreatedBy</td>
+          <td><time datetime="@Fmt.Iso(r.CreatedAt)">@Fmt.Time(r.CreatedAt)</time></td>
+          <td>
+            <form method="post" asp-page-handler="Remove">
+              <input type="hidden" name="id" value="@r.Id">
+              <input type="hidden" name="repo" value="@Model.RepoId">
+              <button type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}
+@if (Model.LastPage > 1)
+{
+  <nav class="pager" aria-label="Pages">
+    @if (Model.PageNo > 1) { <a asp-page="/Admin/FalsePositives" asp-route-repo="@Model.RepoId" asp-route-p="@(Model.PageNo - 1)" rel="prev">Previous</a> }
+    <span>Page @Model.PageNo of @Model.LastPage</span>
+    @if (Model.PageNo < Model.LastPage) { <a asp-page="/Admin/FalsePositives" asp-route-repo="@Model.RepoId" asp-route-p="@(Model.PageNo + 1)" rel="next">Next</a> }
+  </nav>
+}

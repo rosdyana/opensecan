@@ -52,6 +52,12 @@ public static class Notices
         ["user-enabled"] = "Person enabled.",
         ["last-admin"] = "Refused: PrScan must keep at least one enabled Admin.",
         ["user-missing"] = "No such person, or the role is not valid.",
+        ["fp-added"] = "Marked as a false positive. Later scans of this repository will not report it again.",
+        ["fp-reason"] = "A reason is required, at most 500 characters.",
+        ["fp-ado"] = "Not saved: Azure DevOps could not be reached to update the thread.",
+        ["fp-gone"] = "That finding is not open in this scan any more.",
+        ["fp-removed"] = "False positive removed. Later scans will report it again.",
+        ["fp-missing"] = "No such false positive.",
         ["refresh-failed"] = "Azure DevOps could not be reached.",
     };
 
