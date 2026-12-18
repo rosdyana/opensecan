@@ -316,6 +316,43 @@ Over a limit: "not checked" in the report and summary, never silent.
 - A finding that returns after the bot fixed it does not use up the single reopen after a person's "resolved".
 - The last reply key is stored on the finding, so a deleted reply is not posted again.
 
+## Setup wizard and in-app roles (user decision 2026-12-18)
+
+The installer only sets what the app needs to start: `PublicBaseUrl`, `DataDirectory`, `AllowedHosts`. Everything else is
+entered in the browser after install, and can be changed later by an Admin under `/admin/settings`.
+
+- **Settings store.** Values from the wizard live in `DataDirectory/settings.protected` (JSON encrypted with ASP.NET Core
+  Data Protection, the same key ring as the app: DPAPI machine scope on Windows). It is loaded in `Program.cs` as the last
+  configuration source, so it wins over appsettings and environment variables. Secrets (client secret, API keys, Azure DevOps
+  PAT, hook password) are never shown again: a blank field keeps the stored value. Saving writes the file atomically, audits
+  the change (names of changed keys, never values), and restarts the app (`StopApplication`; IIS starts it on the next request),
+  so every `IOptions` reader sees the new values without runtime reload code.
+- **Setup mode.** When sign-in is not configured from any source (and not Development with `DevSignIn`), the app starts in setup
+  mode instead of failing: every path except `/setup`, `/healthz` and static files answers with a redirect to `/setup` (pages)
+  or 503 (hook, `/mcp`). The scan worker and OSV updater do not run.
+- **Setup code.** On first start in setup mode the app writes a random one-time code to `DataDirectory/setup-code.txt` (the
+  folder is ACL'd to Administrators, SYSTEM and the pool identity). `/setup` asks for it before anything else; it is compared
+  in constant time, wrong attempts are rate limited and logged. The file is deleted when the first Admin signs in. The installer
+  prints where to find it. Without the code, a person on the network who opens `/setup` first cannot plant their own tenant.
+- **Wizard steps.**
+  1. Setup code, then Entra: Tenant ID, Client ID, Client Secret. The page shows the Redirect URI to register
+     (`PublicBaseUrl` + `/signin-oidc`). Save restarts the app; the browser that entered the code gets a short-lived signed
+     claim cookie.
+  2. Sign in with Entra. The first sign-in that carries the claim cookie, while no Admin exists, becomes Admin. Anyone else who
+     signs in at that time is a Viewer.
+  3. AI provider(s): Azure Foundry (resource name, API key, model or deployment names) or OpenAI-compatible such as Strata
+     (base URL ending in `/v1`, API key). **Test connection** lists the available models (OpenAI `GET /v1/models`; Foundry
+     through the SDK's model list, and if the resource does not offer it, a one-token test call with each entered name) and the
+     Admin picks from the list. More than one provider can be added; one is the default. "No AI" is allowed.
+  4. Azure DevOps: collection URL, bot PAT (**Test connection** reads the bot's identity and lists repositories), hook user and
+     password (generated, shown once to copy into the service hook).
+  5. Done: links to Repos (enable repos), Health (OSV), and the developer setup guide.
+- **Roles in PrScan (option a).** Entra app roles are no longer used; the `roles` claim from Entra is ignored. A `users` table
+  (Entra object id, name, role, created, last sign-in, disabled) holds roles. A new person who signs in is a Viewer. Admins change
+  roles and disable people on `/admin/users`; the last enabled Admin cannot be demoted or disabled. The role is read from the
+  table on every request (small cache, a few seconds), so a change applies at once, to the cookie and to personal access tokens
+  (a token uses its owner's current role, not a snapshot; a disabled owner's tokens stop working). Changes are audited.
+
 ## MCP server (Milestone 2)
 
 `/mcp` in the same app, MCP Streamable HTTP through the official C# SDK (`ModelContextProtocol.AspNetCore` 2.4.1), stateless (no
