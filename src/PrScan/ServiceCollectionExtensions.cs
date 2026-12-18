@@ -7,6 +7,7 @@ using PrScan.Git;
 using PrScan.Options;
 using PrScan.Scanners;
 using PrScan.Scanning;
+using PrScan.Setup;
 
 namespace PrScan;
 
@@ -17,6 +18,19 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<IValidateOptions<PrScanOptions>, PrScanOptionsValidator>();
         s.AddOptions<PrScanOptions>().Bind(config.GetSection(PrScanOptions.Section)).ValidateOnStart();
         s.AddHostedService<DatabaseMigrationService>();
+
+        // Setup wizard: settings store, setup mode, the one-time code and the users table.
+        s.AddMemoryCache();
+        s.AddSingleton<UserStore>();
+        s.AddSingleton<SetupState>();
+        s.AddSingleton<SetupCode>();
+        s.AddSingleton<SetupAttempts>();
+        s.AddSingleton<SetupProof>();
+        s.AddSingleton<IAppRestarter, HostAppRestarter>();
+        s.AddSingleton<ISetupProbes, NotAvailableSetupProbes>(); // replaced by the real probes
+        s.AddSingleton<SettingsStore>();
+        s.AddSingleton<SettingsEditor>();
+        s.AddHostedService<SetupCodeService>(); // after the migration service: it asks the users table
 
         s.AddSingleton(TimeProvider.System);
         s.AddSingleton<Db>();
@@ -29,6 +43,12 @@ public static class ServiceCollectionExtensions
         s.AddSingleton<IAdoClient>(sp =>
         {
             var o = sp.GetRequiredService<IOptions<PrScanOptions>>();
+            // Before the wizard has an Azure DevOps address, build a client that can only fail (no host answers on .invalid).
+            if (o.Value.Ado.CollectionUrl.Length == 0)
+            {
+                var placeholder = Microsoft.Extensions.Options.Options.Create(new PrScanOptions { Ado = new AdoOptions { CollectionUrl = "https://azure-devops-not-configured.invalid/" } });
+                return new AdoClient(AdoClient.CreateHttpClient(placeholder.Value.Ado), placeholder);
+            }
             return new AdoClient(AdoClient.CreateHttpClient(o.Value.Ado), o);
         });
         s.AddSingleton<IGitRunner, ProcessGitRunner>();

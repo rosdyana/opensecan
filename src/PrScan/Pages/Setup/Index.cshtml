@@ -1,0 +1,44 @@
+@page "/setup"
+@model IndexModel
+@{
+    ViewData["Title"] = "Setup";
+}
+<h1>PrScan setup</h1>
+@if (Model.Restarting)
+{
+  <p class="notice" role="status">PrScan is restarting, then sign in. The first person to sign in becomes the Admin.</p>
+  <p><a href="~/signin?returnUrl=@Uri.EscapeDataString(Request.PathBase + "/setup/ai")">Sign in with Microsoft</a></p>
+}
+else if (!Model.HasProof)
+{
+  <p>Step 1 of 5. Enter the setup code. PrScan wrote it to <code>setup-code.txt</code> in its data directory on the server; only someone who can read that file can set PrScan up.</p>
+  @if (Model.Error is not null) { <p class="notice error" role="alert">@Model.Error</p> }
+  <form method="post" asp-page-handler="Code" class="stack">
+    <label>Setup code
+      <input type="text" name="code_" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+    </label>
+    <button type="submit">Continue</button>
+  </form>
+}
+else
+{
+  <p>Step 1 of 5. Register PrScan in Microsoft Entra ID (single tenant) with this redirect URI (type Web), then enter the tenant, client and secret.</p>
+  <p>Redirect URI: <code>@Model.RedirectUri</code></p>
+  @if (Model.Error is not null) { <p class="notice error" role="alert">@Model.Error</p> }
+  <form method="post" asp-page-handler="Entra" class="stack">
+    <label>Tenant ID (directory id, a GUID)
+      <input type="text" name="Entra.TenantId" value="@Model.Entra.TenantId" autocomplete="off" required>
+    </label>
+    <label>Client ID (application id, a GUID)
+      <input type="text" name="Entra.ClientId" value="@Model.Entra.ClientId" autocomplete="off" required>
+    </label>
+    <label>Client secret @(Model.HasSecret ? "(stored; leave empty to keep it)" : "")
+      <input type="password" name="Entra.ClientSecret" value="" autocomplete="new-password">
+    </label>
+    <button type="submit">Save and restart</button>
+  </form>
+  @if (Model.SignInConfigured)
+  {
+    <p>Sign-in is already configured. <a href="~/signin?returnUrl=@Uri.EscapeDataString(Request.PathBase + "/setup/ai")">Sign in with Microsoft</a> to finish setup.</p>
+  }
+}

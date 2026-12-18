@@ -1,0 +1,14 @@
+@page "/setup/done"
+@model DoneModel
+@{
+    ViewData["Title"] = "Setup finished";
+}
+<h1>Setup finished</h1>
+<p>PrScan is configured. What to do next:</p>
+<ul>
+  <li><a asp-page="/Admin/Repos/Index">Repositories</a>: enable the repositories PrScan should scan.</li>
+  <li><a asp-page="/Admin/Health">Health</a>: check the vulnerability database (OSV) and the scan worker.</li>
+  <li><a asp-page="/Admin/Users">Users</a>: everyone who signs in is a Viewer; give Reviewer or Admin to the right people.</li>
+  <li>Developer setup guide: <code>docs/DEVELOPER-SETUP.md</code> in the PrScan repository (the MCP token and the <code>/fix-pr</code> command).</li>
+  <li><a asp-page="/Admin/Settings">Settings</a>: run any of the setup steps again.</li>
+</ul>

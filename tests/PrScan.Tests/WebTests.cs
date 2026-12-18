@@ -40,6 +40,9 @@ public sealed class WebFixture : IAsyncDisposable
                 ["PrScan:Providers:local:Type"] = "OpenAI",
                 ["PrScan:Providers:local:BaseUrl"] = f.H.Llm.BaseUrl,
                 ["PrScan:Providers:local:Model"] = "m",
+                ["PrScan:Entra:TenantId"] = FakeOidc.TenantId, // not in setup mode: the hook and the pages answer
+                ["PrScan:Entra:ClientId"] = FakeOidc.ClientId,
+                ["PrScan:Entra:ClientSecret"] = FakeOidc.ClientSecret,
             }));
             b.ConfigureTestServices(s =>
             {

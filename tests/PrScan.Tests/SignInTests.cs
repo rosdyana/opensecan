@@ -16,8 +16,16 @@ namespace PrScan.Tests;
 public class SignInFlowTests : IAsyncLifetime
 {
     private PagesFixture _f = null!;
-    public async ValueTask InitializeAsync() => _f = await PagesFixture.CreateAsync();
+    public async ValueTask InitializeAsync()
+    {
+        _f = await PagesFixture.CreateAsync();
+        await SeedAliceAsync(_f, Roles.Admin);
+    }
     public ValueTask DisposeAsync() => _f.DisposeAsync();
+
+    /// <summary>The fake sign-in server signs in "alice" with object id object-1; her role comes from the users table.</summary>
+    internal static Task SeedAliceAsync(PagesFixture f, string role, bool disabled = false) =>
+        f.Get<UserStore>().SeedAsync("object-1", "alice@example.test", role, disabled);
 
     private static string PathOf(HttpResponseMessage r) => r.Headers.Location!.IsAbsoluteUri ? r.Headers.Location.PathAndQuery : r.Headers.Location.OriginalString;
 
@@ -42,6 +50,8 @@ public class SignInFlowTests : IAsyncLifetime
         o.TokenIssuer = null;
         o.Audience = FakeOidc.ClientId;
         o.Tid = FakeOidc.TenantId;
+        o.Oid = "object-1";
+        o.UserName = "alice@example.test";
         o.AppRoles = ["Admin"];
         o.Lifetime = TimeSpan.FromHours(1);
         o.SignWithOtherKey = false;
@@ -104,36 +114,40 @@ public class SignInFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task App_roles_come_from_the_roles_claim()
+    public async Task The_role_comes_from_the_users_table_and_the_roles_claim_from_Entra_is_ignored()
     {
-        foreach (var (role, adminOk, viewOk) in new[] { ("Viewer", false, true), ("Reviewer", false, true), ("Admin", true, true) })
+        foreach (var (role, adminOk) in new[] { ("Viewer", false), ("Reviewer", false), ("Admin", true) })
         {
             Reset();
+            await SeedAliceAsync(_f, role);
             var (s, q) = await StartAsync();
-            _f.Oidc.AppRoles = [role];
+            _f.Oidc.AppRoles = ["Admin"]; // always claims Admin: must make no difference
             Assert.Equal(HttpStatusCode.Redirect, (await CallbackAsync(s, q)).StatusCode);
-            Assert.Equal(viewOk ? HttpStatusCode.OK : HttpStatusCode.Forbidden, (await s.GetAsync("/")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await s.GetAsync("/")).StatusCode);
             Assert.Equal(adminOk ? HttpStatusCode.OK : HttpStatusCode.Forbidden, (await s.GetAsync("/admin/audit")).StatusCode);
         }
     }
 
     [Fact]
-    public async Task An_unknown_or_missing_role_signs_in_but_sees_only_the_no_access_page_and_is_audited()
+    public async Task A_new_person_is_a_Viewer_whatever_Entra_says_and_a_disabled_person_cannot_sign_in()
     {
-        foreach (var roles in new[] { new[] { "Superuser" }, [], ["admin"] })
-        {
-            Reset();
-            var (s, q) = await StartAsync();
-            _f.Oidc.AppRoles = roles;
-            _f.Oidc.UserName = "norole" + roles.Length + "@example.test";
-            Assert.Equal(HttpStatusCode.Redirect, (await CallbackAsync(s, q)).StatusCode);
-            var (status, _, body) = await s.GetBodyAsync("/");
-            Assert.Equal(HttpStatusCode.Forbidden, status);
-            Assert.Contains("has no PrScan role", body);
-            Assert.Equal(HttpStatusCode.Forbidden, (await s.GetAsync("/admin/audit")).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await s.GetAsync($"/scans/{_f.GoodScanId}")).StatusCode);
-        }
-        Assert.Contains(await _f.Get<AuditStore>().ListAsync(1000), a => a.Action == "signin-no-role" && a.Actor.StartsWith("norole1@example.test", StringComparison.Ordinal));
+        Reset();
+        var (s, q) = await StartAsync();
+        _f.Oidc.AppRoles = ["Admin"];
+        _f.Oidc.UserName = "newcomer@example.test";
+        _f.Oidc.Oid = "object-2";
+        Assert.Equal(HttpStatusCode.Redirect, (await CallbackAsync(s, q)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await s.GetAsync("/")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.GetAsync("/admin/audit")).StatusCode);
+        Assert.Equal("Viewer", (await _f.Get<UserStore>().GetAsync("object-2"))!.Role);
+        Assert.Contains(await _f.Get<AuditStore>().ListAsync(1000), a => a.Action == "signin" && a.Actor.StartsWith("newcomer@example.test", StringComparison.Ordinal) && a.Detail == "roles: Viewer");
+
+        Reset();
+        await SeedAliceAsync(_f, Roles.Admin, disabled: true);
+        var (s2, q2) = await StartAsync();
+        var r = await CallbackAsync(s2, q2);
+        Assert.Equal("/auth-error", PathOf(r));
+        Assert.False(s2.Cookies.ContainsKey("__Host-prscan"));
     }
 
     public static TheoryData<string> Bad() =>
@@ -304,7 +318,8 @@ public class EntraValidatorTests
     [Fact]
     public void Missing_or_bad_settings_stop_startup_with_a_message_that_names_the_setting_but_not_its_value()
     {
-        Assert.Equal(3, V(new PrScanOptions()).Failures!.Count());
+        Assert.True(V(new PrScanOptions()).Succeeded); // entirely empty: setup mode
+        Assert.Equal(3, V(new PrScanOptions { Entra = new EntraOptions { TenantId = "x" } }).Failures!.Count()); // half filled: refuse to start
         foreach (var tenant in new[] { "", "common", "organizations", "contoso.onmicrosoft.com", "00000000-0000-0000-0000-000000000000" })
         {
             var o = Good();
@@ -329,9 +344,11 @@ public class EntraValidatorTests
     public void Only_development_with_the_dev_switch_may_go_without_sign_in_settings()
     {
         Assert.True(V(new PrScanOptions { DevSignIn = true }, "Development").Succeeded);
-        Assert.True(V(new PrScanOptions { DevSignIn = false }, "Development").Failed);
-        Assert.True(V(new PrScanOptions { DevSignIn = true }, "Production").Failed);
-        Assert.True(V(new PrScanOptions { DevSignIn = true }, "Staging").Failed);
+        // Without the switch (or outside Development) an empty set means setup mode, not a failure; a half-filled set still fails.
+        Assert.True(V(new PrScanOptions { DevSignIn = false }, "Development").Succeeded);
+        Assert.True(V(new PrScanOptions { DevSignIn = true }, "Production").Succeeded);
+        Assert.True(V(new PrScanOptions { DevSignIn = true, Entra = new EntraOptions { ClientId = "x" } }, "Production").Failed);
+        Assert.True(V(new PrScanOptions { Entra = new EntraOptions { ClientSecret = "s" } }, "Development").Failed);
     }
 
     [Fact]

@@ -1,0 +1,15 @@
+@page "/admin/settings"
+@model SettingsModel
+@{
+    ViewData["Title"] = "Settings";
+}
+<h1>Settings</h1>
+<p>Values saved here are kept encrypted in the data directory and win over appsettings and the environment. Secrets are never shown
+  again: leave a secret field empty to keep the stored value. Every save restarts PrScan for a moment.</p>
+<partial name="_SettingsResult" model="Model" />
+<h2>Microsoft sign-in</h2>
+<partial name="_EntraForm" model="Model" />
+<h2>AI providers</h2>
+<partial name="_AiForm" model="Model" />
+<h2>Azure DevOps</h2>
+<partial name="_AdoForm" model="Model" />

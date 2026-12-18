@@ -1,0 +1,50 @@
+@page "/admin/users"
+@model PrScan.Pages.Admin.UsersModel
+@{
+    ViewData["Title"] = "Users";
+}
+<h1>Users</h1>
+<p>A person who signs in for the first time is a Viewer. Roles are kept here, not in Microsoft Entra. A change applies on the person's next request,
+  also to their personal access tokens. PrScan always keeps at least one enabled Admin.</p>
+@if (Model.Rows.Count == 0)
+{
+  <p>Nobody has signed in yet.</p>
+}
+else
+{
+  <div class="scroll">
+  <table>
+    <caption class="sr">People who signed in</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Last sign-in (UTC)</th><th scope="col">State</th><th scope="col"></th></tr></thead>
+    <tbody>
+      @foreach (var u in Model.Rows)
+      {
+        <tr>
+          <td class="wrap">@u.Name @(u.Oid == Model.Me ? "(you)" : "")</td>
+          <td>
+            <form method="post" asp-page-handler="Role">
+              <input type="hidden" name="oid" value="@u.Oid">
+              <select name="role" aria-label="Role of @u.Name">
+                @foreach (var r in Roles.All.Reverse())
+                {
+                  <option value="@r" selected="@(r == u.Role)">@r</option>
+                }
+              </select>
+              <button type="submit">Change role</button>
+            </form>
+          </td>
+          <td>@(u.LastSignin is null ? "never" : Fmt.Time(u.LastSignin))</td>
+          <td>@(u.Disabled ? "disabled" : "enabled")</td>
+          <td>
+            <form method="post" asp-page-handler="Disable">
+              <input type="hidden" name="oid" value="@u.Oid">
+              <input type="hidden" name="disabled" value="@(u.Disabled ? "false" : "true")">
+              <button type="submit">@(u.Disabled ? "Enable" : "Disable")</button>
+            </form>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  </div>
+}

@@ -15,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using PrScan.Ado;
+using PrScan.Auth;
 using PrScan.Data;
 using PrScan.Git;
 using PrScan.Options;
@@ -82,6 +83,8 @@ public sealed class PagesFixture : IAsyncDisposable
     public FakeOidc Oidc = null!;
     public WebApplicationFactory<Program> Factory = null!;
     public string Env = "Production";
+    public RecordingRestarter Restarter = new();
+    public FakeProbes Probes = new();
     public long GoodScanId, EvilScanId, ErrorScanId;
     public string EvilRepoId = "99999999-9999-4999-8999-999999999999";
 
@@ -123,6 +126,10 @@ public sealed class PagesFixture : IAsyncDisposable
             b.ConfigureTestServices(s =>
             {
                 s.RemoveAll<IValidateOptions<PrScanOptions>>(); // fake servers are http on loopback; the validators have their own tests
+                s.RemoveAll<PrScan.Setup.IAppRestarter>(); // saving settings must not stop the test host
+                s.AddSingleton<PrScan.Setup.IAppRestarter>(f.Restarter);
+                s.RemoveAll<PrScan.Setup.ISetupProbes>();
+                s.AddSingleton<PrScan.Setup.ISetupProbes>(f.Probes);
                 s.RemoveAll<IGitRemoteResolver>();
                 s.AddSingleton<IGitRemoteResolver>(new LocalResolver(() => f.H.Git.GitDir));
                 foreach (var d in s.Where(d => d.ImplementationType == typeof(ScanWorker) || d.ImplementationType == typeof(PollerService)).ToList()) s.Remove(d);
@@ -161,6 +168,9 @@ public sealed class PagesFixture : IAsyncDisposable
         var props = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1) };
         var opts = Get<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
         var value = opts.TicketDataFormat.Protect(new AuthenticationTicket(new ClaimsPrincipal(identity), props, CookieAuthenticationDefaults.AuthenticationScheme));
+        // The role comes from the users table on every request: a person made with a cookie needs a row (a role PrScan does not know means no access).
+        var role = Roles.All.Reverse().FirstOrDefault(r => roles.Contains(r)) ?? roles.FirstOrDefault() ?? "";
+        Get<UserStore>().SeedAsync(name, name, role).GetAwaiter().GetResult();
         var s = Anonymous();
         s.Cookies["__Host-prscan"] = value;
         return s;
@@ -237,4 +247,12 @@ public class ThrowingProxy : System.Reflection.DispatchProxy
 {
     protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
         throw new InvalidOperationException("boom from the test");
+}
+
+/// <summary>Counts restart requests instead of stopping the host.</summary>
+public sealed class RecordingRestarter : PrScan.Setup.IAppRestarter
+{
+    private int _count;
+    public int Count => Volatile.Read(ref _count);
+    public void Restart() => Interlocked.Increment(ref _count);
 }

@@ -74,6 +74,7 @@ public class SubPathTests
     public async Task The_sign_in_flow_uses_the_virtual_path_in_the_redirect_uri_and_the_return_url()
     {
         await using var f = await PagesFixture.CreateAsync(pathBase: "/app");
+        await f.Get<PrScan.Data.UserStore>().SeedAsync("object-1", "alice@example.test", "Admin");
         var s = f.Anonymous();
         var r = await s.GetAsync("/app/signin?returnUrl=" + Uri.EscapeDataString("/app/admin/audit"));
         Assert.Equal(HttpStatusCode.Redirect, r.StatusCode);

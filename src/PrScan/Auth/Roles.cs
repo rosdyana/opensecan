@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace PrScan.Auth;
 
-/// <summary>The three Entra app roles (values must match the app registration exactly) and the policies built on them.</summary>
+/// <summary>
+/// The three PrScan roles and the policies built on them. A person's role lives in the users table (set by an Admin under
+/// /admin/users); the "roles" claim only exists on the principals PrScan itself builds, and Entra's own roles claim is ignored.
+/// </summary>
 public static class Roles
 {
     public const string Admin = "Admin", Reviewer = "Reviewer", Viewer = "Viewer";

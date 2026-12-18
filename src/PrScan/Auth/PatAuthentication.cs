@@ -13,7 +13,7 @@ namespace PrScan.Auth;
 /// never as a default scheme, so pages stay cookie-only and the cookie never authenticates /mcp.
 /// </summary>
 public sealed class PatHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    AccessTokenStore tokens, TimeProvider time) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    AccessTokenStore tokens, UserStore users, TimeProvider time) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "Pat";
     private const string BearerPrefix = "Bearer ";
@@ -32,12 +32,16 @@ public sealed class PatHandler(IOptionsMonitor<AuthenticationSchemeOptions> opti
             return AuthenticateResult.Fail("unknown token");
         if (row.Revoked || row.IsExpired(time.GetUtcNow())) return AuthenticateResult.Fail("expired or revoked token");
 
+        // The role is the owner's CURRENT role in the users table, not the snapshot stored with the token; a disabled or missing owner fails.
+        var owner = await users.GetCachedAsync(row.OwnerOid, Context.RequestAborted);
+        if (owner is null || owner.Disabled) return AuthenticateResult.Fail("token owner is disabled or unknown");
+
         await tokens.TouchAsync(row.Id, Context.RequestAborted);
         // The same claim types the cookie principal has, so Roles.cs and the policies work unchanged.
         List<Claim> claims =
         [
             new("oid", row.OwnerOid), new("sub", row.OwnerOid), new("name", row.OwnerName), new("preferred_username", row.OwnerName),
-            .. row.Roles.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(r => Roles.All.Contains(r)).Select(r => new Claim(Roles.RoleClaim, r)),
+            .. Roles.All.Contains(owner.Role) ? [new Claim(Roles.RoleClaim, owner.Role)] : Array.Empty<Claim>(),
         ];
         var identity = new ClaimsIdentity(claims, SchemeName, "name", Roles.RoleClaim);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));

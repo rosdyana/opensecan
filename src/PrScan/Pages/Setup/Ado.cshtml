@@ -1,0 +1,10 @@
+@page "/setup/ado"
+@model AdoModel
+@{
+    ViewData["Title"] = "Setup: Azure DevOps";
+}
+<h1>Setup: Azure DevOps</h1>
+<p class="muted">Step 4 of 5.</p>
+<partial name="_SettingsResult" model="Model" />
+<partial name="_AdoForm" model="Model" />
+<p><a asp-page="/Setup/Done">Skip to the end</a></p>

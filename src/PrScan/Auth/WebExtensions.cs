@@ -5,12 +5,14 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using PrScan.Data;
 using PrScan.Options;
 using PrScan.Scanning;
+using PrScan.Setup;
 
 namespace PrScan.Auth;
 
@@ -18,12 +20,24 @@ public static class WebExtensions
 {
     public const string CookieScheme = CookieAuthenticationDefaults.AuthenticationScheme;
     public const string OidcScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    /// <summary>Authentication property set by /signin when the setup cookie was present; read after the token is validated.</summary>
+    public const string SetupProofItem = "prscan.setup";
+
+    /// <summary>A copy of the principal whose only role claim is the given PrScan role (none when it is not one of the three).</summary>
+    public static ClaimsPrincipal WithRole(ClaimsPrincipal p, string role)
+    {
+        var src = p.Identities.First();
+        var claims = src.Claims.Where(c => c.Type != Roles.RoleClaim).ToList();
+        if (Roles.All.Contains(role, StringComparer.Ordinal)) claims.Add(new Claim(Roles.RoleClaim, role));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, src.AuthenticationType, src.NameClaimType, Roles.RoleClaim));
+    }
 
     /// <summary>Sign-in, roles, cookies, data protection and Razor Pages. Settings are read lazily so tests and IIS config both work.</summary>
     public static IServiceCollection AddPrScanWeb(this IServiceCollection s, IHostEnvironment env)
     {
         s.AddSingleton<IValidateOptions<PrScanOptions>>(new EntraOptionsValidator(env));
         s.AddSingleton<WebQueries>();
+        s.AddSingleton<UserProvisioning>();
         s.AddAuthorization(Roles.AddPolicies);
 
         s.AddAuthentication(o =>
@@ -40,7 +54,7 @@ public static class WebExtensions
                 o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 o.Cookie.SameSite = SameSiteMode.Lax;
                 o.ExpireTimeSpan = TimeSpan.FromHours(8);
-                o.SlidingExpiration = false; // a role change in Entra applies at the latest after 8 hours
+                o.SlidingExpiration = false;
                 o.LoginPath = "/signin";
                 o.ReturnUrlParameter = "returnUrl";
                 o.Events.OnRedirectToAccessDenied = ctx =>
@@ -51,6 +65,20 @@ public static class WebExtensions
                             ctx.Request.Path.Value, ctx.HttpContext.Connection.RemoteIpAddress);
                     ctx.Response.StatusCode = StatusCodes.Status403Forbidden; // the status page explains it
                     return Task.CompletedTask;
+                };
+                // The role is read from the users table (cached a few seconds) on every request, so a change by an Admin applies
+                // at once and a disabled or removed person is signed out. The role claims in the cookie are never trusted.
+                o.Events.OnValidatePrincipal = async ctx =>
+                {
+                    var users = ctx.HttpContext.RequestServices.GetRequiredService<UserStore>();
+                    var row = ctx.Principal is null ? null : await users.GetCachedAsync(ctx.Principal.OwnerId(), ctx.HttpContext.RequestAborted);
+                    if (row is null || row.Disabled)
+                    {
+                        ctx.RejectPrincipal();
+                        await ctx.HttpContext.SignOutAsync(CookieScheme);
+                        return;
+                    }
+                    ctx.ReplacePrincipal(WithRole(ctx.Principal!, row.Role));
                 };
                 o.Events.OnSignedIn = async ctx =>
                 {
@@ -86,12 +114,21 @@ public static class WebExtensions
                 }
                 o.CorrelationCookie.Name = "__Host-prscan-corr.";
                 o.NonceCookie.Name = "__Host-prscan-nonce.";
-                o.Events.OnTokenValidated = ctx =>
+                o.Events.OnTokenValidated = async ctx =>
                 {
-                    var tenant = ctx.HttpContext.RequestServices.GetRequiredService<IOptions<PrScanOptions>>().Value.Entra.TenantId;
+                    var sp = ctx.HttpContext.RequestServices;
+                    var tenant = sp.GetRequiredService<IOptions<PrScanOptions>>().Value.Entra.TenantId;
                     if (!string.Equals(ctx.Principal?.FindFirst("tid")?.Value, tenant, StringComparison.OrdinalIgnoreCase))
+                    {
                         ctx.Fail("The token is from another tenant");
-                    return Task.CompletedTask;
+                        return;
+                    }
+                    // The setup flag set at /signin (same-site, so the Strict cookie was sent) or the cookie itself when it is present here.
+                    var proof = ctx.Properties?.Items.TryGetValue(SetupProofItem, out var flag) == true && flag == "1"
+                        || sp.GetRequiredService<SetupProof>().IsValid(ctx.Request);
+                    var role = await sp.GetRequiredService<UserProvisioning>().SignInAsync(ctx.Principal!, proof, ctx.HttpContext.RequestAborted);
+                    if (role is null) { ctx.Fail("This account is disabled"); return; }
+                    ctx.Principal = WithRole(ctx.Principal!, role); // Entra's own "roles" claims are dropped
                 };
                 o.Events.OnRemoteFailure = async ctx =>
                 {

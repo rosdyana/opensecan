@@ -13,6 +13,8 @@ public static class McpKit
     public static async Task<string> MakeTokenAsync(PagesFixture f, string owner, string[] roles, TimeSpan? lifetime = null, string name = "test")
     {
         var token = TokenSecrets.NewToken();
+        // A token uses its owner's current role from the users table, so the owner needs a row.
+        await f.Get<UserStore>().SeedAsync(owner, owner, PrScan.Auth.Roles.All.Reverse().FirstOrDefault(r => roles.Contains(r)) ?? "");
         await f.Get<AccessTokenStore>().CreateAsync(TokenSecrets.Hash(token), owner, owner, name, roles, lifetime ?? TimeSpan.FromDays(30));
         return token;
     }

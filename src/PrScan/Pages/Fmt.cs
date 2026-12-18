@@ -47,6 +47,11 @@ public static class Notices
         ["osv-started"] = "Vulnerability database update started in the background. Reload this page to see the result.",
         ["osv-running"] = "An update is already running.",
         ["osv-off"] = "Vulnerability database updates are switched off (PrScan:Osv:Enabled is false and no LocalFolder is set).",
+        ["role-changed"] = "Role changed.",
+        ["user-disabled"] = "Person disabled: they are signed out and their tokens stop working.",
+        ["user-enabled"] = "Person enabled.",
+        ["last-admin"] = "Refused: PrScan must keep at least one enabled Admin.",
+        ["user-missing"] = "No such person, or the role is not valid.",
         ["refresh-failed"] = "Azure DevOps could not be reached.",
     };
 
