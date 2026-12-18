@@ -238,7 +238,8 @@ public class DataTests : IAsyncLifetime
     {
         await _h.Get<Db>().MigrateAsync();
         await using var c = await _h.Get<Db>().OpenAsync();
-        Assert.Equal(3L, await Sql.ScalarAsync<long>(c, "SELECT COUNT(*) FROM schema_version"));
+        Assert.Equal((long)typeof(Db).Assembly.GetManifestResourceNames().Count(n => n.Contains(".Migrations.") && n.EndsWith(".sql", StringComparison.Ordinal)),
+            await Sql.ScalarAsync<long>(c, "SELECT COUNT(*) FROM schema_version")); // every embedded migration, so a new one needs no edit here
         Assert.Equal("wal", (await Sql.ScalarAsync<string>(c, "PRAGMA journal_mode"))!);
     }
 

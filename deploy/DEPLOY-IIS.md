@@ -156,6 +156,12 @@ Enter it in the setup wizard (Azure DevOps step) or under Admin, Settings. It is
 In each project: Project settings, Service hooks, Create subscription, **Web Hooks**.
 Create two subscriptions, trigger **Pull request created** and **Pull request updated** (all branches you want scanned).
 
+Optional third subscription for "ask the AI": trigger **Pull request commented on**, same URL and credentials. A person who replies
+`/ask <question>` in a PrScan finding thread then gets an answer in that thread (at most 5 per thread and 50 per repository per UTC day;
+repositories with the AI review switched off answer that the AI is not enabled). Without this subscription the poller
+(`PrScan:Ado:PollSeconds` above 0) still finds the question, just later. The hook only queues the pull request; the text of the
+comment in the payload is never used, the thread is read again from Azure DevOps. Comments older than 24 hours are never answered.
+
 - URL: `<PublicBaseUrl>/hooks/azure-devops`
 - Basic authentication user name and password: the hook user and the hook password from the Azure DevOps step (the password is shown once when it is generated)
 - Resource details to send: All. Only the repository id and PR id are used; everything else is re-read from Azure DevOps.
