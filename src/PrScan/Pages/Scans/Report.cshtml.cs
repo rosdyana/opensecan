@@ -47,7 +47,8 @@ public sealed record ReportFilter(string? Severity, string? Category, string Sho
 }
 
 [Authorize(Policy = Roles.ViewPolicy)]
-public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore findings, IOptions<PrScanOptions> options) : PageModel
+public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore findings, IOptions<PrScanOptions> options,
+    FalsePositiveStore? falsePositives = null) : PageModel
 {
     public const int MaxShown = 500;
 
@@ -70,6 +71,8 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
     public List<SkippedFile> Skipped { get; private set; } = [];
     public string GateReason { get; private set; } = "";
     public bool IsLatest { get; private set; }
+    public Dictionary<string, string> FalsePositiveReasons { get; private set; } = [];
+    public int FalsePositiveCount { get; private set; }
     public bool CanRescan => User.CanReview() && Repo is not null && Scan.Status is not (ScanStatus.Queued or ScanStatus.Running);
 
     public async Task<IActionResult> OnGetAsync(long id, string? severity, string? category, string? show, string? q, string? source, CancellationToken ct)
@@ -88,6 +91,8 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         Filter = ReportFilter.From(severity, category, show, q, all, source);
         if (scan.Published) NoComment = QualityCap.WithoutComment(all.Where(v => !v.IsFixed).Select(v => v.F)).Select(f => f.Id).ToHashSet();
         GateReason = Reason(scan, Repo, all);
+        FalsePositiveReasons = falsePositives is null ? [] : await falsePositives.KeysAsync(scan.RepoId, ct);
+        FalsePositiveCount = all.Count(v => !v.IsFixed && !v.IsRejected && FalsePositiveKey.IsFalsePositive(v.F));
 
         var shown = all.Where(Filter.Matches)
             .OrderByDescending(v => Severities.Rank(v.F.Severity)).ThenBy(v => v.F.File, StringComparer.Ordinal).ThenBy(v => v.F.Line).ThenBy(v => v.F.Id)
@@ -102,6 +107,19 @@ public sealed class ReportModel(ScanStore scans, RepoStore repos, FindingStore f
         Skipped = await scans.SkippedAsync(id, ct);
         return Page();
     }
+
+    /// <summary>Critical findings of the secrets scanner can only be marked by an Admin.</summary>
+    public static bool AdminOnly(FindingRow f) => f.IsBuiltIn && f.Source == "secrets" && f.Severity == "critical";
+
+    public bool CanMarkFalsePositive(FindingView v) =>
+        v.IsOpen && v.F is { State: FindingState.Open, Waived: false } && Repo is not null && User.CanReview() && (!AdminOnly(v.F) || User.IsAdmin());
+
+    /// <summary>"false positive: reason" for a finding waived as one; the reason is looked up by key (gone when the entry was removed).</summary>
+    public string? FalsePositiveText(FindingRow f) =>
+        FalsePositiveKey.IsFalsePositive(f)
+            ? "false positive" + (FalsePositiveReasons.TryGetValue(FalsePositiveKey.For(f), out var r) ? ": " + r : "")
+              + (f.WaivedBy!.StartsWith(FalsePositiveKey.WaivedByPrefix + ": ", StringComparison.Ordinal) ? " (marked by " + f.WaivedBy[(FalsePositiveKey.WaivedByPrefix.Length + 2)..] + ")" : "")
+            : null;
 
     public static string SourceLabel(FindingRow f) => f.IsBuiltIn ? "built-in check " + f.Source : "AI review";
 

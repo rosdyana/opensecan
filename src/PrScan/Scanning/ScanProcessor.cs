@@ -11,7 +11,7 @@ namespace PrScan.Scanning;
 /// <summary>Runs one scan from start to finish. Every failure path ends in status error; only the publisher posts succeeded.</summary>
 public sealed class ScanProcessor(
     ScanStore scans, RepoStore repos, FindingStore findings, IAdoClient ado, GitService git, IProviderRegistry providers,
-    Reviewer reviewer, EarlierChecker checker, FindingVerifier verifier, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, IOptions<PrScanOptions> options,
+    Reviewer reviewer, EarlierChecker checker, FindingVerifier verifier, IncrementalPlanner planner, ScannerRunner scannerRunner, ScanPublisher publisher, ThreadSync sync, BotIdentity self, FalsePositiveStore falsePositives, IOptions<PrScanOptions> options,
     TimeProvider time, ILogger<ScanProcessor> log)
 {
     /// <summary>How often a running scan checks whether a newer push superseded it.</summary>
@@ -219,6 +219,9 @@ public sealed class ScanProcessor(
             rows = [.. earlierAi.Where(e => e.State is FindingState.Open or FindingState.Rejected).Select(e => e with { LastScanId = scan.Id })];
         }
         rows.AddRange(BuiltInReconciler.Reconcile(scan.Id, repo.Id, pr.PullRequestId, scan.SourceCommit, earlier, builtIn, view.ChangedPaths));
+
+        // F39: a new finding that matches a false positive stored for this repository is waived before anything is published, so it gets no thread.
+        rows = FalsePositiveKey.Apply(rows, await falsePositives.KeysAsync(repo.Id, ct));
 
         var gate = Gate.Result(rows, repo.Gate, repo.QualityGate);
         // Files the reviewer skipped after parsing count as skipped too: the next scan must not carry them over and lose them from the list.

@@ -463,6 +463,20 @@ F42 `007_notifications.sql`. F38 needs no table.
   `byDesign` with a short bot comment; later scans of any PR in that repo waive a matching finding before commenting
   (no thread is opened). Critical secrets can be marked only by an Admin. Admin, False positives lists them and can
   remove one (later scans then report it again). Audited.
+  *Built.* Table `false_positives` (`004_false_positives.sql`), unique per `(repo_id, match_key)`. Key: built-in
+  `b|<rule id>|<file>|<text>`, AI `a|<category>|<file>|<text>`, where text is `Anchoring.NormalizeLine` of the stored (secret-redacted)
+  line text, or `title:<normalized title>` when a finding has no line text; the line number is not part of the key, so a moved line
+  still matches. The form posts to `/scans/{id}/false-positive` (own page, Review policy, like re-scan); it sets the thread to
+  `byDesign` and posts the comment first (if Azure DevOps fails nothing is stored, since an active thread would undo the waiver at
+  the next sync), then stores the entry, waives the row (`false positive: <audit actor>`), audits `false-positive-add` and runs the
+  same `GateRefresher` a human waiver goes through. In later scans `FalsePositiveKey.Apply` waives only new rows (id 0) before the
+  gate and publishing, so no thread is opened (waived by `false positive (remembered for this repository)`); the report shows the
+  reason by looking the key up. A row waived by a remembered key (no thread) is un-waived by the next scan of its PR once the entry is removed, and then gets a
+  thread; a row marked by hand keeps its waiver because its thread is `byDesign` (a person's decision on that thread).
+  **Open question for the owner:** the stored line text of a secret is redacted (`[REDACTED:github-token]`), so a secret's key
+  matches any secret of the same rule on a same-shaped line of that file, not one specific value; a rotated real token there would
+  be waived too. A value-bound alternative is the finding fingerprint (an HMAC of the value). Left as the spec says.
+  Critical findings of the `secrets` scanner need an Admin. `/admin/false-positives`: repository filter, 50 per page, remove.
 - **F40 trends.** Page per repo (linked from the start page and repo admin): last 12 weeks, per week: scans, pass rate,
   new findings by severity, findings fixed, AI input/output tokens and estimated cost when a price is configured per
   provider (`InputPricePerMillion`, `OutputPricePerMillion`, optional, currency-less). Charts are server-rendered HTML/CSS
