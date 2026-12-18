@@ -62,3 +62,7 @@ dl.grid dt { color: var(--muted); } dl.grid dd { margin: 0; overflow-wrap: anywh
 .notice.warn { border-color: var(--warn); }
 fieldset { border: 1px solid var(--line); border-radius: 4px; padding: .5rem .75rem; display: flex; flex-direction: column; gap: .4rem; }
 .source { color: var(--muted); font-size: .9em; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* AI provider form: show only the fields of the selected type. Without :has() support everything stays visible. */
+fieldset:has(select[name$=".Type"] option[value="Foundry"]:checked) .only-openai { display: none; }
+fieldset:has(select[name$=".Type"] option[value="OpenAI"]:checked) .only-foundry { display: none; }

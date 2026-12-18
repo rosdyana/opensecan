@@ -11,6 +11,8 @@ public sealed class EntraForm
     public string ClientId { get; set => field = value ?? ""; } = "";
     /// <summary>Write-only: never filled from the stored value. Blank keeps what is stored.</summary>
     public string ClientSecret { get; set => field = value ?? ""; } = "";
+    /// <summary>Set by the "Save anyway" checkbox, offered only after a network failure of the check.</summary>
+    public bool SaveAnyway { get; set; }
 }
 
 public sealed class ProviderForm
@@ -130,6 +132,46 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
 
     // ---- Entra ----
 
+    private (string Tenant, string Client, string Secret) EffectiveEntra(Dictionary<string, string> stored) =>
+    (
+        stored.GetValueOrDefault("PrScan:Entra:TenantId", options.Value.Entra.TenantId),
+        stored.GetValueOrDefault("PrScan:Entra:ClientId", options.Value.Entra.ClientId),
+        stored.GetValueOrDefault("PrScan:Entra:ClientSecret", options.Value.Entra.ClientSecret)
+    );
+
+    private static bool SameId(string a, string b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The secret a test or check may use: the typed one, else the stored one only when tenant and client ID are unchanged.</summary>
+    public string EntraSecretForProbe(EntraForm f)
+    {
+        if (f.ClientSecret.Trim().Length > 0) return f.ClientSecret.Trim();
+        var e = EffectiveEntra(store.Read());
+        return e.Secret.Length > 0 && SameId(e.Tenant, f.TenantId) && SameId(e.Client, f.ClientId) ? e.Secret : "";
+    }
+
+    public Task<ProbeResult> TestEntraAsync(EntraForm f, ISetupProbes probes, CancellationToken ct) =>
+        probes.TestEntraAsync(f.TenantId.Trim(), f.ClientId.Trim(), EntraSecretForProbe(f), ct);
+
+    /// <summary>
+    /// Checks the values against Microsoft, then saves. A failed check saves nothing; only a network failure can be overridden
+    /// (<see cref="EntraForm.SaveAnyway"/>), never an answer that rejected the values.
+    /// </summary>
+    public async Task<(SaveResult Result, ProbeResult? Probe)> SaveEntraCheckedAsync(EntraForm f, string actor, ISetupProbes probes, CancellationToken ct)
+    {
+        var secret = EntraSecretForProbe(f);
+        if (secret.Length == 0)
+        {
+            // Nothing typed and nothing that may be reused: a stored secret is not carried over to another tenant or client ID.
+            if (EffectiveEntra(store.Read()).Secret.Length > 0)
+                return (new SaveResult(false, ["PrScan:Entra:ClientSecret: type the secret again. The stored one is only used with the tenant and client ID it was entered for."], []), null);
+            return (await SaveEntraAsync(f, actor, ct), null); // the store names what is missing
+        }
+        var probe = await probes.TestEntraAsync(f.TenantId.Trim(), f.ClientId.Trim(), secret, ct);
+        if (!probe.Ok && !(probe.Unreachable && f.SaveAnyway))
+            return (new SaveResult(false, [probe.Message], []), probe);
+        return (await SaveEntraAsync(f, actor, ct), probe);
+    }
+
     public Task<SaveResult> SaveEntraAsync(EntraForm f, string actor, CancellationToken ct)
     {
         var d = store.Read();
@@ -163,7 +205,8 @@ public sealed partial class SettingsEditor(SettingsStore store, IOptions<PrScanO
                 if (p.Type == "Foundry")
                 {
                     d[k + "Resource"] = p.Resource.Trim();
-                    var model = p.Model.Trim().Length > 0 ? p.Model.Trim() : p.ModelNames.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                    // Foundry shows only the names field; the first name is the model (the hidden single-model box is not used).
+                    var model = p.ModelNames.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? p.Model.Trim();
                     d[k + "Model"] = model;
                 }
                 else

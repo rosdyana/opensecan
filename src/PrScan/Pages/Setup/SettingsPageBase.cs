@@ -22,6 +22,9 @@ public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probe
     public string? GeneratedHookPassword { get; private set; }
     public Dictionary<int, ProbeResult> ProviderProbes { get; } = [];
     public ProbeResult? AdoProbe { get; private set; }
+    public ProbeResult? EntraProbe { get; private set; }
+    /// <summary>The save was blocked because Microsoft could not be reached: the form offers "Save anyway".</summary>
+    public bool EntraOfferSaveAnyway { get; private set; }
     public bool HasEntraSecret => editor.HasEntraSecret;
 
     /// <summary>Where the wizard continues after a save (empty on /admin/settings).</summary>
@@ -45,7 +48,17 @@ public abstract class SettingsPageBase(SettingsEditor editor, ISetupProbes probe
     public async Task<IActionResult> OnPostEntraAsync(CancellationToken ct)
     {
         KeepOthers(false, true, true);
-        Done(await editor.SaveEntraAsync(Entra, Actor, ct));
+        var (r, probe) = await editor.SaveEntraCheckedAsync(Entra, Actor, probes, ct);
+        EntraOfferSaveAnyway = !r.Ok && probe is { Unreachable: true };
+        Done(r);
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostTestEntraAsync(CancellationToken ct)
+    {
+        KeepOthers(false, true, true);
+        EntraProbe = await editor.TestEntraAsync(Entra, probes, ct);
+        EntraOfferSaveAnyway = EntraProbe.Unreachable;
         return Page();
     }
 

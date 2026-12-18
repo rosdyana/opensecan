@@ -21,7 +21,9 @@ public sealed class SetupFixture : IAsyncDisposable
     public RecordingRestarter Restarter { get; } = new();
     public WebApplicationFactory<Program> Factory { get; }
 
-    public SetupFixture(string? dir = null, string environment = "Production", Dictionary<string, string?>? extra = null)
+    public FakeProbes Probes { get; } = new();
+
+    public SetupFixture(string? dir = null, string environment = "Production", Dictionary<string, string?>? extra = null, bool realProbes = false)
     {
         if (dir is not null) Dir = dir;
         var dataDir = Dir;
@@ -39,6 +41,7 @@ public sealed class SetupFixture : IAsyncDisposable
                 // The real validators stay in place (nothing is removed): the empty sections must be accepted by them.
                 s.RemoveAll<IAppRestarter>();
                 s.AddSingleton<IAppRestarter>(Restarter);
+                if (!realProbes) { s.RemoveAll<ISetupProbes>(); s.AddSingleton<ISetupProbes>(Probes); } // saving Entra values checks them against Microsoft
             });
         });
         _ = Factory.Server; // starts the host: migrations and the setup code
@@ -317,7 +320,7 @@ public class SetupTests
     [Fact]
     public async Task The_real_probes_are_registered_and_refuse_bad_input_without_a_request()
     {
-        await using var f = new SetupFixture();
+        await using var f = new SetupFixture(realProbes: true);
         var probes = f.Get<ISetupProbes>();
         Assert.IsType<PrScan.Setup.Probes.SetupProbes>(probes);
         var r = await probes.TestAdoAsync("http://ado.example/tfs/C", "pat", CancellationToken.None);
@@ -367,7 +370,16 @@ public sealed class FakeProbes : ISetupProbes
     public ProbeResult Ado { get; set; } = new(false, "Test connection is not available yet.", []);
     public ProviderOptions? LastProvider;
     public string? LastPat;
+    public ProbeResult Entra { get; set; } = new(true, "Microsoft accepted the tenant, client ID and secret.", []);
+    public (string Tenant, string Client, string Secret)? LastEntra;
+    public int EntraCalls;
 
     public Task<ProbeResult> TestProviderAsync(ProviderOptions o, CancellationToken ct) { LastProvider = o; return Task.FromResult(Provider); }
     public Task<ProbeResult> TestAdoAsync(string collectionUrl, string pat, CancellationToken ct) { LastPat = pat; return Task.FromResult(Ado); }
+    public Task<ProbeResult> TestEntraAsync(string tenantId, string clientId, string clientSecret, CancellationToken ct)
+    {
+        EntraCalls++;
+        LastEntra = (tenantId, clientId, clientSecret);
+        return Task.FromResult(Entra);
+    }
 }

@@ -199,9 +199,15 @@ public class UsersTests : IAsyncLifetime
         var r1 = await admin.PostWithTokenAsync(Page + "?handler=Entra", [new("Entra.TenantId", FakeOidc.TenantId), new("Entra.ClientId", FakeOidc.ClientId), new("Entra.ClientSecret", "first-secret-value")], Page);
         Assert.DoesNotContain("first-secret-value", await r1.Content.ReadAsStringAsync());
         Assert.Equal("first-secret-value", store.Read()["PrScan:Entra:ClientSecret"]);
-        var r2 = await admin.PostWithTokenAsync(Page + "?handler=Entra", [new("Entra.TenantId", FakeOidc.TenantId), new("Entra.ClientId", "33333333-cccc-4ccc-8ccc-333333333333"), new("Entra.ClientSecret", "")], Page);
+        // A blank field keeps the secret only while tenant and client ID are unchanged (the check against Microsoft needs a secret that belongs to them).
+        var same = await admin.PostWithTokenAsync(Page + "?handler=Entra", [new("Entra.TenantId", FakeOidc.TenantId), new("Entra.ClientId", FakeOidc.ClientId), new("Entra.ClientSecret", "")], Page);
+        Assert.Contains("Nothing changed.", await same.Content.ReadAsStringAsync());
+        var refused = await admin.PostWithTokenAsync(Page + "?handler=Entra", [new("Entra.TenantId", FakeOidc.TenantId), new("Entra.ClientId", "33333333-cccc-4ccc-8ccc-333333333333"), new("Entra.ClientSecret", "")], Page);
+        Assert.Contains("type the secret again", await refused.Content.ReadAsStringAsync());
+        Assert.Equal(FakeOidc.ClientId, store.Read()["PrScan:Entra:ClientId"]);
+        var r2 = await admin.PostWithTokenAsync(Page + "?handler=Entra", [new("Entra.TenantId", FakeOidc.TenantId), new("Entra.ClientId", "33333333-cccc-4ccc-8ccc-333333333333"), new("Entra.ClientSecret", "second-secret-value")], Page);
         Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
-        Assert.Equal("first-secret-value", store.Read()["PrScan:Entra:ClientSecret"]);
+        Assert.Equal("second-secret-value", store.Read()["PrScan:Entra:ClientSecret"]);
         Assert.Equal("33333333-cccc-4ccc-8ccc-333333333333", store.Read()["PrScan:Entra:ClientId"]);
         Assert.Equal(2, _f.Restarter.Count);
 
