@@ -161,14 +161,19 @@ Language priority for all rules: JavaScript/TypeScript, then C#, then Python.
 
 ### Milestone 2: MCP server for Claude Code
 Built into the same app, at `/mcp` over HTTPS. Fixes happen on the developer's PC, never on the server.
-- [ ] F43 Tool: find the PR for the current repo and branch
-- [ ] F44 Tool: get a PR's result and open findings (file, line, explanation, suggested fix, scanned commit)
-- [ ] F45 Tool: get one finding in full
-- [ ] F46 Tool: request a re-scan and read its progress
-- [ ] F47 Personal access tokens, created and revoked in the web app, stored hashed, with expiry
-- [ ] F48 No tool can waive a finding, change the gate or set a PR status
-- [ ] F49 A `/fix-pr` command for Claude Code: get findings, check each is real, fix, run tests, show the diff
-- [ ] F50 Setup guide for developers, including certificate trust
+- [x] F43 Tool: find the PR for the current repo and branch
+- [x] F44 Tool: get a PR's result and open findings (file, line, explanation, suggested fix, scanned commit)
+- [x] F45 Tool: get one finding in full
+- [x] F46 Tool: request a re-scan and read its progress
+- [x] F47 Personal access tokens, created and revoked in the web app, stored hashed, with expiry
+- [x] F48 No tool can waive a finding, change the gate or set a PR status
+- [x] F49 A `/fix-pr` command for Claude Code: get findings, check each is real, fix, run tests, show the diff
+- [x] F50 Setup guide for developers, including certificate trust
+
+  Checked 2026-12-18 with Claude Code against the local app over HTTPS with a self-signed certificate
+  (`NODE_EXTRA_CA_CERTS`): tokens made and revoked in the web page, the read tools, a Viewer refused a rescan, a revoked
+  token and a cookie got 401. Not yet run: `find_pull_request` and `request_rescan` against a real Azure DevOps Server,
+  `/fix-pr` on a real PR, and the Windows certificate steps of the guide.
 
 ### Milestone 3: Azure DevOps extension
 - [ ] F34 **AI Scan** tab on the PR: result, findings, report link
