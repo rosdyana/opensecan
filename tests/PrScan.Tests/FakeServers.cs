@@ -47,7 +47,9 @@ public abstract class LoopbackServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_app is not null) { await _app.StopAsync(); await _app.DisposeAsync(); }
+        var app = _app;
+        _app = null;
+        if (app is not null) { await app.StopAsync(); await app.DisposeAsync(); }
     }
 
     protected static async Task Json(HttpContext ctx, object? o, int status = 200)

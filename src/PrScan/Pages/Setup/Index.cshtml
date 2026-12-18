@@ -35,7 +35,18 @@ else
     <label>Client secret @(Model.HasSecret ? "(stored; leave empty to keep it)" : "")
       <input type="password" name="Entra.ClientSecret" value="" autocomplete="new-password">
     </label>
-    <button type="submit">Save and restart</button>
+    @if (Model.Probe is { } probe)
+    {
+      <p class="notice @(probe.Ok ? "" : "error")" role="status">@probe.Message</p>
+    }
+    @if (Model.OfferSaveAnyway)
+    {
+      <label class="check"><input type="checkbox" name="Entra.SaveAnyway" value="true" checked="@Model.Entra.SaveAnyway"> Save anyway (Microsoft cannot be reached from this server)</label>
+    }
+    <div class="row">
+      <button type="submit" asp-page-handler="TestEntra">Test</button>
+      <button type="submit">Save and restart</button>
+    </div>
   </form>
   @if (Model.SignInConfigured)
   {

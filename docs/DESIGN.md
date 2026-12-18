@@ -368,6 +368,12 @@ entered in the browser after install, and can be changed later by an Admin under
 - **Roles.** `OnValidatePrincipal` and the PAT handler read the user row through a 5 s cache that every write clears. `roles` claims from Entra are dropped.
 - **Seams for the other pieces.** `ISetupProbes` (default `NotAvailableSetupProbes`), `IAppRestarter` (default stops the host after 1.5 s).
 
+Entra values are checked before they are saved (`EntraProbe`: tenant discovery, then a client-credentials token request; fixed
+messages, the secret and response bodies are never echoed). A rejected check blocks the save; only a network failure offers "Save
+anyway". A stored secret is reused for a check or save only while tenant and client ID are unchanged. `/signin` loads the Microsoft
+configuration itself and redirects to `/auth-error?reason=config` when that fails, instead of a 500. The AI form shows only the
+fields of the selected type with CSS `:has()` (no JS, CSP stays strict); Foundry reads the names field, OpenAI-compatible the Model field.
+
 ## MCP server (Milestone 2)
 
 `/mcp` in the same app, MCP Streamable HTTP through the official C# SDK (`ModelContextProtocol.AspNetCore` 2.4.1), stateless (no

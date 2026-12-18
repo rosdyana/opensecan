@@ -9,5 +9,17 @@
   <label>Client secret @(Model.HasEntraSecret ? "(stored; leave empty to keep it)" : "")
     <input type="password" name="Entra.ClientSecret" value="" autocomplete="new-password">
   </label>
-  <button type="submit">Save sign-in settings</button>
+  @if (Model.EntraProbe is { } probe)
+  {
+    <p class="notice @(probe.Ok ? "" : "error")" role="status">@probe.Message</p>
+  }
+  @if (Model.EntraOfferSaveAnyway)
+  {
+    <label class="check"><input type="checkbox" name="Entra.SaveAnyway" value="true" checked="@Model.Entra.SaveAnyway"> Save anyway (Microsoft cannot be reached from this server)</label>
+  }
+  <p class="muted">Test and Save check the values against Microsoft first, so type the secret again after a test (it is never sent back to the browser).</p>
+  <div class="row">
+    <button type="submit" asp-page-handler="TestEntra">Test</button>
+    <button type="submit">Save sign-in settings</button>
+  </div>
 </form>

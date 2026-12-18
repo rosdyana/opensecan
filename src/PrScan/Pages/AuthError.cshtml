@@ -4,5 +4,12 @@
     ViewData["Title"] = "Sign-in failed";
 }
 <h1>Sign-in failed</h1>
+@if (Model.Config)
+{
+  <p class="notice error" role="alert">Sign-in is not working: PrScan could not reach Microsoft or the Entra settings are wrong. An Admin can fix them under Settings. If nobody can sign in yet, open /setup on the server with the setup code.</p>
+}
+else
+{
 <p>Microsoft sign-in did not complete, or the account is not from the allowed tenant. Try again; if it keeps failing, ask an administrator to check the audit log and application log.</p>
+}
 <p><a asp-page="/SignIn">Try again</a></p>

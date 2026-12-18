@@ -14,7 +14,7 @@ namespace PrScan.Pages.Setup;
 /// </summary>
 [AllowAnonymous]
 public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProof proof, SetupState state, UserStore users, AuditStore audit,
-    SettingsEditor editor, IOptions<PrScanOptions> options, ILogger<IndexModel> log) : PageModel
+    SettingsEditor editor, ISetupProbes probes, IOptions<PrScanOptions> options, ILogger<IndexModel> log) : PageModel
 {
     public bool HasProof { get; private set; }
     public string? Error { get; private set; }
@@ -22,6 +22,8 @@ public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProo
     public string RedirectUri => RedirectUriFor(options.Value.PublicBaseUrl);
     public bool SignInConfigured => !state.SetupMode;
     public bool HasSecret => editor.HasEntraSecret;
+    public ProbeResult? Probe { get; private set; }
+    public bool OfferSaveAnyway { get; private set; }
     [BindProperty] public EntraForm Entra { get; set; } = new();
 
     /// <summary>PublicBaseUrl (with its path, if IIS hosts PrScan under one) plus /signin-oidc.</summary>
@@ -68,9 +70,23 @@ public sealed class IndexModel(SetupCode code, SetupAttempts attempts, SetupProo
         // Only with the claim cookie, and only until the first Admin exists (this also lets the code holder fix a typo before anyone signed in).
         if (await SetupOverAsync(ct) || !proof.IsValid(Request)) return StatusCode(StatusCodes.Status403Forbidden);
         HasProof = true;
-        var r = await editor.SaveEntraAsync(Entra, "setup", ct);
-        if (!r.Ok) { Error = string.Join(" ", r.Errors); return Page(); }
+        var (r, probe) = await editor.SaveEntraCheckedAsync(Entra, "setup", probes, ct);
+        if (!r.Ok)
+        {
+            Error = string.Join(" ", r.Errors);
+            OfferSaveAnyway = probe is { Unreachable: true };
+            return Page();
+        }
         Restarting = true; // r.Saved is false when nothing changed: the values are already active, the link still works
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostTestEntraAsync(CancellationToken ct)
+    {
+        if (await SetupOverAsync(ct) || !proof.IsValid(Request)) return StatusCode(StatusCodes.Status403Forbidden);
+        HasProof = true;
+        Probe = await editor.TestEntraAsync(Entra, probes, ct);
+        OfferSaveAnyway = Probe.Unreachable;
         return Page();
     }
 }
